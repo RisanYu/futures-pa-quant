@@ -1,8 +1,10 @@
+> **⚠️ 本项目仅用于技术研究！实盘亏损、API 密钥泄露、账户被盗等一切后果自行负责！不构成任何投资建议！**
+
 # 期货 PA 智能体工作流（Futures PA Quant）
 
 基于 **LangGraph** 的国内期货全自动量化工作流：**价格行为（PA）单图主决策** + 因子/日线结构仅做确认 + 统计 rollout 期望值评估 + 多层风控 + 多源行情故障切换 + 熔断保护 + 无状态风控守护 + QQ 推送黑匣子。默认跑**模拟盘**，实盘需完成期货公司开户与程序化交易报备后接入 CTP。
 
-> ⚠️ 免责声明：本项目仅供学习与研究。期货交易带杠杆、风险极高；模拟盘结果不代表实盘收益。实盘前务必完成开户与程序化报备，并自负盈亏。本项目不构成任何投资建议。
+> ⚠️ 免责声明：本项目仅供学习与研究，**不构成任何投资建议**。期货交易带杠杆、风险极高，可能损失超过本金；模拟盘结果不代表实盘收益。实盘前务必完成开户与程序化报备。**作者不对任何实盘交易亏损、API 泄露或账户损失负责**（见 [LICENSE](LICENSE) 附加免责条款）。
 
 ![架构与数据流](docs/architecture.svg)
 
@@ -112,6 +114,8 @@ Windows 无人值守：用「任务计划程序」每 10 分钟调用 `watchdog.
 3. 复制 `examples/live_config.example.json` 为 `live_config.json`，填 `setting`（用户名/密码/经纪商/交易/行情服务器）与 `contracts`（**品种→真实合约代码映射，如 fg→FG601，必填否则拒单**），`enabled=true`。
 4. 接通后自动启用：5s 定时对账、10s 柜台强制同步本地、在途报单锁、2跳滑点撤单重挂、无回执不补单。
 
+依赖与前置地址详见 [docs/ctp-setup.md](docs/ctp-setup.md)（不附带编译二进制，全部 pip wheel；vnpy_ctp 仅 cp313）。
+
 ## 7. 数据源与可靠性
 
 - 主源新浪/akshare（免费、无需 key）；备源东财仅交叉校验不混拼；本地 SQLite 同源累积兜底；报价缓存兜底但受时延闸门限制。
@@ -124,6 +128,19 @@ Windows 无人值守：用「任务计划程序」每 10 分钟调用 `watchdog.
 ```bash
 python tests/test_executor.py    # 执行层拒单/断连/滑点/在途锁/ghost-safe
 ```
+
+## 9. Alpha 衰减与参数保护（开源边界）
+
+开源的是**架构与风控工程**，不是"印钞参数"：
+
+- 仓库内的提示词/阈值均为**研究预设**。真正的 edge 来自你自己的 PA 提示词、因子模型与参数调优；同质化使用同一预设会被市场反向收割。
+- 关键 knobs 全部环境变量可覆盖，便于各自调参而不改代码：`QUANT_STOP_PCT`、`QUANT_CASH_RESERVE_PCT`、`QUANT_MAX_LEVERAGE`、`QUANT_DAILY_RISK_PCT`、`QUANT_MAX_SLIPPAGE_TICKS`、`QUANT_FACTOR_MIN_STRENGTH`、`QUANT_ROLLOUT_PATHS_*`。
+- 交易经理提示词可用 `QUANT_PORTFOLIO_PROMPT_FILE` 指向**你自己的版本**覆盖研究预设。
+- **训练产物不开源**：因子检查点 `*.pt`、`strategies/best_*.json`、账户/决策数据均在 `.gitignore` 排除，请自行训练。
+
+## 10. 许可证
+
+[MIT](LICENSE) + 交易附加免责条款。保留版权与许可声明即可自由使用/修改/分发；**无任何担保，作者不承担实盘亏损与密钥泄露责任**。
 
 ## 常见问题
 

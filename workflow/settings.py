@@ -31,13 +31,13 @@ INITIAL_CASH = 5000.0
 PRINCIPAL = 5000.0
 # 绝对底线：固定值，不随亏损下移，也不随盈利上移
 PRINCIPAL_FLOOR = 4900.0
-# 当日风险预算 = 当日本金 × 该比例，且不得超过权益高出底线的部分
-DAILY_RISK_PCT = 0.08
+# 当日风险预算 = 当日本金 × 该比例，且不得超过权益高出底线的部分（环境变量可覆盖，研究预设非实盘建议）
+DAILY_RISK_PCT = float(os.environ.get("QUANT_DAILY_RISK_PCT", "0.08"))
 PRINCIPAL_PATH = STATE_DIR / "principal.json"
 # 全部持仓名义市值 ÷ 权益 的上限（阶段 A）
-MAX_NOTIONAL_LEVERAGE = 4.0
+MAX_NOTIONAL_LEVERAGE = float(os.environ.get("QUANT_MAX_LEVERAGE", "4.0"))
 # 永远保留的现金比例（占权益），新开仓不得动用，跌破则减仓恢复
-CASH_RESERVE_PCT = 0.20
+CASH_RESERVE_PCT = float(os.environ.get("QUANT_CASH_RESERVE_PCT", "0.20"))
 # 权益达到该值后永久切换到阶段 B：更低杠杆、更小风险预算、底线上移
 PHASE_B_EQUITY = 20000.0
 PHASE_B_LEVERAGE = 2.0
@@ -47,9 +47,9 @@ PHASE_B_FLOOR_PCT = 0.02
 MAX_LOTS = 10
 MAX_MARGIN_PER_LOT = 5000.0
 # 止损距离按价格百分比计；期货带杠杆，止损必须收紧
-STOP_DISTANCE_PCT = 0.02
+STOP_DISTANCE_PCT = float(os.environ.get("QUANT_STOP_PCT", "0.02"))
 # 最大滑点容忍跳数：超过即撤单重挂/放弃，防盘口深度不足吞噬本金
-MAX_SLIPPAGE_TICKS = 2
+MAX_SLIPPAGE_TICKS = int(os.environ.get("QUANT_MAX_SLIPPAGE_TICKS", "2"))
 # 实盘柜台→本地强制同步间隔秒数（一切以 CTP 柜台为准）
 CTP_SYNC_INTERVAL = 10
 # 单笔止损金额、单日亏损金额相对账户权益的上限
@@ -61,9 +61,9 @@ PA_WORKERS = 4
 INTRADAY_PA_SYMBOLS = 4
 INTRADAY_BARS = 60
 INTRADAY_PERIOD = "15"
-# rollout 路径数：盘中缩减省算力，夜间/收盘用全量深度推演
-ROLLOUT_PATHS_INTRADAY = 300
-ROLLOUT_PATHS_DAILY = 1000
+# rollout 路径数：盘中缩减省算力，夜间/收盘用全量深度推演（环境变量可覆盖）
+ROLLOUT_PATHS_INTRADAY = int(os.environ.get("QUANT_ROLLOUT_PATHS_INTRADAY", "300"))
+ROLLOUT_PATHS_DAILY = int(os.environ.get("QUANT_ROLLOUT_PATHS_DAILY", "1000"))
 SESSION_INTERVAL_MIN = 10
 GUARDIAN_POLL_SECONDS = 3
 PENDING_TTL_MIN = 30
