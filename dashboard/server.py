@@ -435,6 +435,12 @@ class Handler(BaseHTTPRequestHandler):
             query = parse_qs(urlparse(self.path).query)
             body = json.dumps(_strategy((query.get("code") or ["fg"])[0]), ensure_ascii=False).encode("utf-8")
             content_type = "application/json; charset=utf-8"
+        elif route in ("/quantstats",):
+            p = STATE_DIR / "quantstats_report.html"
+            if p.exists():
+                body, content_type = p.read_bytes(), "text/html; charset=utf-8"
+            else:
+                body, content_type = "尚未生成评估报告：运行 python weekly_report.py".encode("utf-8"), "text/plain; charset=utf-8"
         elif route in ("/training", "/training.html"):
             body, content_type = TRAINING.read_bytes(), "text/html; charset=utf-8"
         elif self.path.startswith("/api/heatmap"):

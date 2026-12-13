@@ -8,4 +8,5 @@ pyarrow>=15.0
 filelock>=3.13
 requests>=2.31
 matplotlib>=3.8
+quantstats>=0.0.86
 pydantic>=2.0

@@ -20,6 +20,7 @@ def build() -> dict:
     fills = [f for f in broker.fills if f.get("time", "") >= cutoff]
     equity = broker.initial_cash
     curve = [equity]
+    daily = {}
     peak = equity
     max_dd = 0.0
     wins = losses = stops = 0
@@ -27,6 +28,7 @@ def build() -> dict:
     for f in fills:
         equity += (f.get("pnl") or 0) - (f.get("fee") or 0)
         curve.append(equity)
+        daily[(f.get("time") or "")[:10]] = equity
         peak = max(peak, equity)
         max_dd = max(max_dd, (peak - equity) / peak if peak else 0)
         if (f.get("action") or "").startswith("close_"):
@@ -44,6 +46,34 @@ def build() -> dict:
     slippage = sum(f.get("slippage_cost") or 0 for f in fills)
     from workflow import market_data as md
 
+    qs_metrics, report = {}, None
+    if daily:
+        import pandas as pd
+
+        eq = pd.Series(daily).sort_index()
+        eq.index = pd.to_datetime(eq.index)
+        eq = eq.reindex(pd.date_range(eq.index[0], pd.Timestamp.now().normalize(), freq="B")).ffill()
+        rets = eq.pct_change().dropna()
+        try:
+            import matplotlib
+
+            matplotlib.use("Agg")
+            import quantstats as qs
+
+            qs_metrics = {
+                "sharpe": round(float(qs.stats.sharpe(rets)), 3),
+                "sortino": round(float(qs.stats.sortino(rets)), 3),
+                "max_drawdown": round(float(qs.stats.max_drawdown(rets)), 4),
+                "calmar": round(float(qs.stats.calmar(rets)), 3),
+                "日胜率": round(float(qs.stats.win_rate(rets)), 3),
+                "profit_factor": round(float(qs.stats.profit_factor(rets)), 3),
+            }
+            qs_metrics = {k: (None if isinstance(v, float) and v != v else v) for k, v in qs_metrics.items()}
+            qs_metrics["样本交易日"] = int(len(rets))
+            report = STATE_DIR / "quantstats_report.html"
+            qs.reports.html(rets, output=str(report), benchmark=None, title="期货模拟盘 · 策略评估 tear sheet")
+        except Exception as exc:  # noqa: BLE001
+            qs_metrics = {"error": f"{type(exc).__name__}: {exc}"}
     return {
         "window_days": 7,
         "fills": len(fills),
@@ -60,6 +90,8 @@ def build() -> dict:
         "slippage_total": round(slippage, 2),
         "slippage_per_lot": round(slippage / volume, 2) if volume else 0.0,
         "quote_latency_ms": round(md.quote_latency_ms(), 1),
+        "quantstats": qs_metrics,
+        "tear_sheet": str(report) if report and report.exists() else None,
     }
 
 
