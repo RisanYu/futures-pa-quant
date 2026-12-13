@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import json
 import subprocess
-from datetime import datetime, timedelta
+from datetime import datetime, time as clock, timedelta
 from typing import TypedDict
 
 import pandas as pd
@@ -660,6 +660,13 @@ def _execute_locked(state: WorkflowState) -> dict:
             if item and current != 0:
                 broker.order(code, target, price, stop, target_price, "更新止损止盈")
             continue
+        # 隔夜缺口保护：缺口不安全品种 14:50 后强制平隔夜（日内仍由止损管）
+        from .risk import gap_unsafe
+
+        if target != 0 and gap_unsafe(code, price, equity) and datetime.now().time() >= clock(14, 50):
+            target = 0
+            stop = target_price = None
+            note = (note + "｜隔夜缺口保护强制平") if note else "隔夜缺口保护强制平"
 
         if target != 0:
             reason = _rejection_reason(broker, code, price, stop, equity, loss_limited)
@@ -749,4 +756,10 @@ def _execute_locked(state: WorkflowState) -> dict:
         ],
         "止损止盈触发": stop_fills,
     }
+    try:
+        from . import parallel
+
+        account["并行实盘"] = parallel.mirror_live(state, orders)
+    except Exception as exc:  # noqa: BLE001
+        account["并行实盘"] = {"error": f"{type(exc).__name__}: {exc}"}
     return {"orders": orders, "account": account}

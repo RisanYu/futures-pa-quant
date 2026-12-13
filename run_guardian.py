@@ -81,6 +81,14 @@ def main() -> None:
         for event in events:
             log.info("%s：%s", event["原因"], event["品种"])
             notify.emit("risk", notify.format_risk(event), event)
+        try:
+            from workflow import parallel
+
+            for ev in parallel.live_risk_tick():
+                log.info("实盘风控：%s %s", ev.get("原因"), ev.get("品种"))
+                notify.emit("alert", f"【实盘风控】{ev.get('原因')} {ev.get('品种')}")
+        except Exception as exc:  # noqa: BLE001
+            log.warning("实盘风控检查失败（不影响模拟盘）：%s", exc)
         time.sleep(GUARDIAN_POLL_SECONDS)
 
 

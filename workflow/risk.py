@@ -64,9 +64,10 @@ def daily_principal() -> float:
         return PRINCIPAL
 
 
-def risk_budget(equity: float) -> float:
-    """当日可用风险预算：既受底线约束，也受当日本金比例约束。"""
-    return max(0.0, min(equity - floor_equity(), daily_principal() * risk_pct()))
+def risk_budget(equity: float, floor: float | None = None, principal: float | None = None) -> float:
+    """当日可用风险预算：既受底线约束，也受当日本金比例约束。floor/principal 可覆盖（实盘独立）。"""
+    return max(0.0, min(equity - (floor_equity() if floor is None else floor),
+                        (daily_principal() if principal is None else principal) * risk_pct()))
 
 
 def roll_principal(date: str, equity: float) -> dict:
@@ -107,7 +108,8 @@ def open_risk(broker: PaperBroker, prices: dict, exclude: str | None = None) -> 
     return total
 
 
-def position_limits(broker: PaperBroker, code: str, price: float, stop, equity: float, prices: dict | None = None) -> dict:
+def position_limits(broker: PaperBroker, code: str, price: float, stop, equity: float, prices: dict | None = None,
+                    floor: float | None = None, principal: float | None = None) -> dict:
     """按风险预算、总杠杆和可用资金算出最多能开几手。"""
     prices = prices or {}
     inst = broker.instruments[code]
@@ -116,25 +118,18 @@ def position_limits(broker: PaperBroker, code: str, price: float, stop, equity: 
     per_lot_notional = price * inst.multiplier
     per_lot_margin = price * inst.margin_rate * inst.multiplier + inst.fee_per_lot
 
-    risk_room = max(0.0, risk_budget(equity) - open_risk(broker, prices, exclude=code))
+    risk_room = max(0.0, risk_budget(equity, floor, principal) - open_risk(broker, prices, exclude=code))
     risk_lots = int(risk_room // per_lot_risk) if per_lot_risk > 0 else 0
     leverage_room = max(0.0, equity * leverage_cap() - notional_value(broker, prices, exclude=code))
     leverage_lots = int(leverage_room // per_lot_notional) if per_lot_notional > 0 else 0
     # 20% 现金储备不可动用
     margin_room = max(0.0, broker.cash - CASH_RESERVE_PCT * equity)
     margin_lots = int(margin_room // per_lot_margin) if per_lot_margin > 0 else 0
-    # 缺口感知：跳空/封板时止损不成交，按跌停缺口算每手最坏损失，限制在距保本线额度内
+    # 缺口感知：全跌停缺口最坏损失超过当日风险预算的品种=缺口不安全，只做日内（14:50强制平隔夜），见 gap_unsafe
     from .contracts import limit_pct
 
     per_lot_gap = per_lot_notional * limit_pct(code)
-    open_gap = sum(
-        (prices.get(p.symbol, p.open_price) * p.volume * broker.instruments[p.symbol].multiplier) * limit_pct(p.symbol)
-        for p in broker.positions
-        if p.symbol != code
-    )
-    gap_room = max(0.0, equity - floor_equity() - open_gap)
-    gap_lots = int(gap_room // per_lot_gap) if per_lot_gap > 0 else 0
-    max_lots = max(0, min(risk_lots, leverage_lots, margin_lots, gap_lots, MAX_LOTS))
+    max_lots = max(0, min(risk_lots, leverage_lots, margin_lots, MAX_LOTS))
 
     reasons = []
     if risk_lots <= 0:
@@ -143,31 +138,38 @@ def position_limits(broker: PaperBroker, code: str, price: float, stop, equity: 
         reasons.append(f"总杠杆 {leverage_cap():g} 倍不足一手：一手名义 {per_lot_notional:.0f} 元，可用额度 {leverage_room:.0f} 元")
     if margin_lots <= 0:
         reasons.append(f"现金储备 {CASH_RESERVE_PCT:.0%} 不可动用：可用保证金额度 {margin_room:.0f} 元，一手需 {per_lot_margin:.0f} 元")
-    if gap_lots <= 0:
-        reasons.append(f"缺口风险不足：距保本线 {gap_room:.0f} 元，一手跌停缺口最坏亏 {per_lot_gap:.0f} 元")
     return {
         "max_lots": max_lots,
         "risk_lots": risk_lots,
         "leverage_lots": leverage_lots,
         "margin_lots": margin_lots,
-        "gap_lots": gap_lots,
         "per_lot_risk": per_lot_risk,
         "per_lot_notional": per_lot_notional,
+        "per_lot_gap": per_lot_gap,
+        "gap_unsafe": per_lot_gap > risk_budget(equity),
         "reason": "；".join(reasons),
     }
 
 
-def enforce_caps(broker: PaperBroker, prices: dict) -> list[dict]:
-    """触及保本线清仓停手；超出总杠杆上限则减掉名义市值最大的持仓。"""
+def gap_unsafe(code: str, price: float, equity: float, floor: float | None = None, principal: float | None = None) -> bool:
+    """一手全跌停缺口最坏损失 > 当日风险预算 → 缺口不安全，只做日内不隔夜。"""
+    from .contracts import limit_pct
+
+    inst = instruments()[code]
+    return price * inst.multiplier * limit_pct(code) > risk_budget(equity, floor, principal)
+
+
+def enforce_caps(broker: PaperBroker, prices: dict, floor: float | None = None, leverage: float | None = None) -> list[dict]:
+    """触及保本线清仓停手；超出总杠杆上限则减掉名义市值最大的持仓。floor/leverage 可覆盖（实盘独立底线）。"""
     events = []
     equity = broker.equity(prices)
-    if equity <= floor_equity():
+    if equity <= (floor_equity() if floor is None else floor):
         for pos in list(broker.positions):
             price = prices.get(pos.symbol, pos.open_price)
             result = broker.order(pos.symbol, 0, price, reason="触及保本线，清仓停手")
             events.append({"品种": BY_CODE[pos.symbol].name, "原因": "保本线清仓", "成交": result["fills"]})
         return events
-    cap = equity * leverage_cap()
+    cap = equity * (leverage_cap() if leverage is None else leverage)
     while broker.positions and notional_value(broker, prices) > cap:
         pos = max(
             broker.positions,
@@ -193,8 +195,9 @@ def instruments() -> dict[str, Instrument]:
     return {v.code: Instrument(v.multiplier, v.margin_rate, v.fee_per_lot, v.price_tick) for v in UNIVERSE}
 
 
-def make_broker() -> PaperBroker:
-    return PaperBroker(PAPER_ACCOUNT_PATH, instruments(), INITIAL_CASH, slippage_ticks=1, max_lots=MAX_LOTS)
+def make_broker(path=None, initial=None, max_lots=None) -> PaperBroker:
+    return PaperBroker(path or PAPER_ACCOUNT_PATH, instruments(), INITIAL_CASH if initial is None else initial,
+                       slippage_ticks=1, max_lots=MAX_LOTS if max_lots is None else max_lots)
 
 
 def signed_lots(broker: PaperBroker, code: str) -> int:

@@ -1,13 +1,12 @@
 from __future__ import annotations
 
 import os
-import sys
 from dataclasses import dataclass
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-# 大件目录：环境变量 QUANT_STORAGE 覆盖，默认 F:/量化交易，不存在回退项目根
-STORAGE = Path(os.environ.get("QUANT_STORAGE", "F:/量化交易"))
+# 大件（仓库/数据/检查点）放 F 盘，E 盘只留代码和状态；F 盘不存在时回退到 E
+STORAGE = Path("F:/量化交易")
 if not STORAGE.exists():
     STORAGE = ROOT
 REPOS = STORAGE / "repos"
@@ -20,9 +19,17 @@ STATE_DIR = ROOT / "state"
 ALPHA_WORK_DIR = STORAGE / "alpha_work"
 PA_RECORDS_DIR = STATE_DIR / "pa_records"
 PAPER_ACCOUNT_PATH = STATE_DIR / "paper_account.json"
+# 并行实盘/SimNow 独立账户：与模拟盘完全隔离（状态/锁/条件单/底线/开关）
+LIVE_ACCOUNT_PATH = STATE_DIR / "live_account.json"
+LIVE_PENDING_PATH = STATE_DIR / "live_pending.json"
+LIVE_INITIAL_CASH = 5000.0
+LIVE_FLOOR = 4500.0                              # 实盘独立保本线（10%容忍），与模拟4900隔离
+LIVE_MAX_LOTS_PRE_PROOF = 1                    # 证据门槛未全满前实盘最多1手
+LIVE_MAX_LOTS_POST_PROOF = 2                   # 门槛全满后放大上限（加仓门槛=90天/200笔/消融）
+LIVE_HALT_PATH = STATE_DIR / "live_halt.json"  # 一键停实盘，不影响模拟盘
 
-# 子进程解释器：环境变量 QUANT_PYTHON 覆盖，默认当前解释器
-PYTHON = os.environ.get("QUANT_PYTHON", sys.executable)
+# 基础解释器带有 GUI 依赖，各子进程用 -X utf8 避免 GBK 控制台解码错误
+PYTHON = r"E:\quant\.venv\Scripts\python.exe"
 
 TIMEFRAME = "D1"
 
@@ -32,12 +39,12 @@ PRINCIPAL = 5000.0
 # 绝对底线：固定值，不随亏损下移，也不随盈利上移
 PRINCIPAL_FLOOR = 4900.0
 # 当日风险预算 = 当日本金 × 该比例，且不得超过权益高出底线的部分
-DAILY_RISK_PCT = float(os.environ.get("QUANT_DAILY_RISK_PCT", "0.08"))
+DAILY_RISK_PCT = 0.08
 PRINCIPAL_PATH = STATE_DIR / "principal.json"
 # 全部持仓名义市值 ÷ 权益 的上限（阶段 A）
-MAX_NOTIONAL_LEVERAGE = float(os.environ.get("QUANT_MAX_LEVERAGE", "4.0"))
+MAX_NOTIONAL_LEVERAGE = 4.0
 # 永远保留的现金比例（占权益），新开仓不得动用，跌破则减仓恢复
-CASH_RESERVE_PCT = float(os.environ.get("QUANT_CASH_RESERVE_PCT", "0.20"))
+CASH_RESERVE_PCT = 0.20
 # 权益达到该值后永久切换到阶段 B：更低杠杆、更小风险预算、底线上移
 PHASE_B_EQUITY = 20000.0
 PHASE_B_LEVERAGE = 2.0
@@ -47,9 +54,9 @@ PHASE_B_FLOOR_PCT = 0.02
 MAX_LOTS = 10
 MAX_MARGIN_PER_LOT = 5000.0
 # 止损距离按价格百分比计；期货带杠杆，止损必须收紧
-STOP_DISTANCE_PCT = float(os.environ.get("QUANT_STOP_PCT", "0.02"))
-# 最大滑点容忍跳数：按品种配置（最小变动价位不同），超过即撤单重挂/放弃
-MAX_SLIPPAGE_TICKS = int(os.environ.get("QUANT_MAX_SLIPPAGE_TICKS", "2"))
+STOP_DISTANCE_PCT = 0.02
+# 最大滑点容忍跳数：超过即撤单重挂/放弃，防盘口深度不足吞噬本金
+MAX_SLIPPAGE_TICKS = 2
 # 实盘柜台→本地强制同步间隔秒数（一切以 CTP 柜台为准）
 CTP_SYNC_INTERVAL = 10
 # 单笔止损金额、单日亏损金额相对账户权益的上限

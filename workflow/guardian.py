@@ -3,11 +3,11 @@ from __future__ import annotations
 
 import json
 import time
-from datetime import datetime
+from datetime import datetime, time as clock
 
 from . import market_data as md, memory, notify
 from .broker import account_lock
-from .risk import enforce_caps, floor_equity, make_broker, position_limits, rejection_reason, stop_and_target
+from .risk import enforce_caps, floor_equity, gap_unsafe, make_broker, position_limits, rejection_reason, stop_and_target
 from .settings import (
     CTP_SYNC_INTERVAL,
     DAILY_LOSS_LIMIT_PCT,
@@ -89,6 +89,8 @@ def tick() -> list[dict]:
                 reason = "实时止损"
             elif pos.take_profit is not None and sign * (price - pos.take_profit) >= 0:
                 reason = "实时止盈"
+            elif gap_unsafe(pos.symbol, price, broker.equity(prices)) and datetime.now().time() >= clock(14, 50):
+                reason = "隔夜缺口保护强制平"
             if reason is None:
                 continue
             result = broker.order(pos.symbol, 0, price, reason=reason)
