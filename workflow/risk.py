@@ -123,7 +123,18 @@ def position_limits(broker: PaperBroker, code: str, price: float, stop, equity: 
     # 20% 现金储备不可动用
     margin_room = max(0.0, broker.cash - CASH_RESERVE_PCT * equity)
     margin_lots = int(margin_room // per_lot_margin) if per_lot_margin > 0 else 0
-    max_lots = max(0, min(risk_lots, leverage_lots, margin_lots, MAX_LOTS))
+    # 缺口感知：跳空/封板时止损不成交，按跌停缺口算每手最坏损失，限制在距保本线额度内
+    from .contracts import limit_pct
+
+    per_lot_gap = per_lot_notional * limit_pct(code)
+    open_gap = sum(
+        (prices.get(p.symbol, p.open_price) * p.volume * broker.instruments[p.symbol].multiplier) * limit_pct(p.symbol)
+        for p in broker.positions
+        if p.symbol != code
+    )
+    gap_room = max(0.0, equity - floor_equity() - open_gap)
+    gap_lots = int(gap_room // per_lot_gap) if per_lot_gap > 0 else 0
+    max_lots = max(0, min(risk_lots, leverage_lots, margin_lots, gap_lots, MAX_LOTS))
 
     reasons = []
     if risk_lots <= 0:
@@ -132,11 +143,14 @@ def position_limits(broker: PaperBroker, code: str, price: float, stop, equity: 
         reasons.append(f"总杠杆 {leverage_cap():g} 倍不足一手：一手名义 {per_lot_notional:.0f} 元，可用额度 {leverage_room:.0f} 元")
     if margin_lots <= 0:
         reasons.append(f"现金储备 {CASH_RESERVE_PCT:.0%} 不可动用：可用保证金额度 {margin_room:.0f} 元，一手需 {per_lot_margin:.0f} 元")
+    if gap_lots <= 0:
+        reasons.append(f"缺口风险不足：距保本线 {gap_room:.0f} 元，一手跌停缺口最坏亏 {per_lot_gap:.0f} 元")
     return {
         "max_lots": max_lots,
         "risk_lots": risk_lots,
         "leverage_lots": leverage_lots,
         "margin_lots": margin_lots,
+        "gap_lots": gap_lots,
         "per_lot_risk": per_lot_risk,
         "per_lot_notional": per_lot_notional,
         "reason": "；".join(reasons),

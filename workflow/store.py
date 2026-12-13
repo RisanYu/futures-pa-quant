@@ -66,6 +66,9 @@ def db():
     cols = [r["name"] for r in conn.execute("PRAGMA table_info(candles)")]
     if "src" not in cols:
         conn.execute("ALTER TABLE candles ADD COLUMN src TEXT DEFAULT 'sina'")
+    pcols = [r["name"] for r in conn.execute("PRAGMA table_info(practice)")]
+    if "kind" not in pcols:
+        conn.execute("ALTER TABLE practice ADD COLUMN kind TEXT DEFAULT 'llm'")
     try:
         yield conn
         conn.commit()
@@ -221,16 +224,16 @@ def sync_fills(fills: list[dict], source: str = "workflow") -> int:
         return conn.total_changes - before
 
 
-def insert_practice(row: dict) -> None:
+def insert_practice(row: dict, kind: str = "llm") -> None:
     cols = (
         "ts", "code", "name", "tf", "scenario_ts", "ref_price", "direction", "order_type",
         "confidence", "entry", "stop", "target", "reason", "exit_price", "exit_kind",
-        "pnl", "mfe", "mae", "bars_held", "tokens",
+        "pnl", "mfe", "mae", "bars_held", "tokens", "kind",
     )
     with db() as conn:
         conn.execute(
             f"INSERT INTO practice({','.join(cols)}) VALUES({','.join('?' for _ in cols)})",
-            tuple(row.get(c) for c in cols),
+            tuple(row.get(c) for c in cols[:-1]) + (kind,),
         )
 
 

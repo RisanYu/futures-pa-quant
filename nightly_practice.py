@@ -116,6 +116,12 @@ def main() -> None:
     for code, df, t in picks:
         row = run_scenario(llm, code, df, t, args.horizon)
         store.insert_practice(row)
+        try:
+            from workflow import ablation
+
+            ablation.record_baseline(code, int(df["time"].iloc[t]), args.horizon)  # 同场景无LLM基线，供消融
+        except Exception as exc:  # noqa: BLE001
+            print(f"[基线] {code} 记录失败：{exc}", flush=True)
         usage = row.get("usage") or {}
         prompt += int(usage.get("prompt_tokens", 0))
         completion += int(usage.get("completion_tokens", 0))

@@ -139,6 +139,9 @@ python tests/test_scenarios.py         # 换月跳空+封板 穿过 止损/风�
 
 验证路线（工程归零 → SimNow → 极小资金实盘；**不因单周盈亏调参数**）见 [docs/validation-plan.md](docs/validation-plan.md)。
 
+盈利证据工具：`drawdown_replay.py`（真实历史回撤/逼空段压测）、`profit_evidence.py`（OOS+LLM消融+回撤+模拟样本四块证据与放行门槛）、
+`workflow/ablation.py`（同场景 LLM vs 无LLM基线配对消融）。**半个月模拟不足以证明盈利；门槛未全满足前判定为"未证明"。**
+
 ## 9. Alpha 衰减与参数保护（开源边界）
 
 开源的是**架构与风控工程**，不是"印钞参数"：

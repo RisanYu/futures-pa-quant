@@ -43,15 +43,19 @@ def rollout_symbol(
     take_profit: float | None,
     limit_price: float | None = None,
     params: RolloutParams | None = None,
+    df: pd.DataFrame | None = None,
 ) -> dict:
     params = params or RolloutParams()
     inst = BY_CODE.get(code)
     if inst is None:
         return {"error": "未知品种"}
-    try:
-        df = pd.read_parquet(DATA_DIR / f"{code}_D1.parquet").tail(params.lookback)
-    except OSError:
-        return {"error": "无数据"}
+    if df is None:
+        try:
+            df = pd.read_parquet(DATA_DIR / f"{code}_D1.parquet").tail(params.lookback)
+        except OSError:
+            return {"error": "无数据"}
+    else:
+        df = df.tail(params.lookback)
     if len(df) < 80:
         return {"error": "样本不足"}
 
