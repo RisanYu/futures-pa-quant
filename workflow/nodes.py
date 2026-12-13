@@ -62,7 +62,7 @@ CODES = {v.name: v.code for v in UNIVERSE}
 BY_CODE = {v.code: v for v in UNIVERSE}
 ALPHA_WORKER = ROOT / "workflow" / "alpha_worker.py"
 ORDER_TYPES = ("限价单", "突破单", "市价单")
-FACTOR_MIN_STRENGTH = float(os.environ.get("QUANT_FACTOR_MIN_STRENGTH", "0.3"))
+FACTOR_MIN_STRENGTH = 0.3
 
 
 class WorkflowState(TypedDict, total=False):
@@ -323,7 +323,23 @@ def _screen(state: WorkflowState, direction: str) -> list[dict]:
     equity = broker.equity(prices)
     candidates = []
     for code, name in NAMES.items():
-        decision = decisions.get(code, {})
+        pa = decisions.get(code, {})
+        from . import ablation
+
+        if ablation.effective_role() == "explanation":
+            # LLM 仅解释层：候选来自规则基线+rollout闸门，PA 结论只作解释附件
+            b = ablation.baseline_decision(code, _read(code))
+            decision = {
+                **pa,
+                "direction": b["direction"],
+                "order_type": b["order_type"],
+                "stop_loss": b.get("stop"),
+                "take_profit": b.get("target"),
+                "trade_confidence": pa.get("trade_confidence"),
+                "reasoning": f"基线:{b['reason']}｜LLM解释:{pa.get('reasoning') or ''}",
+            }
+        else:
+            decision = pa
         signal = signals.get(code, {})
         if decision.get("error"):
             continue
@@ -417,11 +433,6 @@ _PORTFOLIO_SYSTEM = """你是期货模拟盘的交易经理。你会在收盘后
 
 只输出一个 JSON 对象，不要输出其他文字，格式如下：
 {{"targets":[{{"symbol":"品种名","lots":1,"stop_loss":1234.5,"take_profit":1300.0,"reason":"一句话说明"}}],"pending":[{{"symbol":"品种名","direction":"做多","lots":1,"order_type":"限价单","entry_price":1230.0,"stop_loss":1205.0,"take_profit":1290.0,"reason":"一句话说明"}}],"summary":"对整体决策的简要说明"}}"""
-
-# 研究预设提示词可被自有版本覆盖：QUANT_PORTFOLIO_PROMPT_FILE 指向你的提示词文件（含 {max_lots}/{stop_pct} 占位）
-_PROMPT_FILE = os.environ.get("QUANT_PORTFOLIO_PROMPT_FILE")
-if _PROMPT_FILE:
-    _PORTFOLIO_SYSTEM = Path(_PROMPT_FILE).read_text(encoding="utf-8")
 
 
 def _parse_json(text: str) -> dict | None:

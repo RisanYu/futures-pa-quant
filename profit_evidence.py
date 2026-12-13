@@ -30,7 +30,29 @@ def build(run_replay: bool = True) -> dict:
         dd = drawdown_replay.main()
     closed = memory.closed_trades()
     pnls = [t.get("pnl", 0) for t in closed]
-    days = (datetime.now() - datetime.fromisoformat(min(t["time"] for t in closed))).days if closed else 0
+    obs_path = STATE_DIR / "observation_start.json"
+    try:
+        obs = json.loads(obs_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        first = min((t["time"] for t in closed), default=datetime.now().isoformat(timespec="seconds"))
+        obs = {"start": first}
+        obs_path.write_text(json.dumps(obs, ensure_ascii=False), encoding="utf-8")
+    start = datetime.fromisoformat(obs["start"])
+    days = (datetime.now() - start).days
+    from datetime import timedelta
+
+    target_date = (start + timedelta(days=90)).strftime("%Y-%m-%d")
+    role_rec = ablation.llm_role_recommendation()
+    role_path = STATE_DIR / "llm_role.json"
+    try:
+        prev_role = json.loads(role_path.read_text(encoding="utf-8")).get("role")
+    except (OSError, json.JSONDecodeError):
+        prev_role = None
+    if role_rec["配对场景数"] >= 30 and role_rec["role"] != prev_role:
+        role_path.write_text(json.dumps(role_rec, ensure_ascii=False), encoding="utf-8")
+        from workflow import notify
+
+        notify.emit("alert", f"【LLM角色切换】{role_rec['reason']}（role={role_rec['role']}）")
     gates = {
         "OOS采用>=6且均净>0": len(adopted) >= 6 and bool(oos_nets) and sum(oos_nets) / len(oos_nets) > 0,
         "消融配对>=30且edge>=0": (edge["配对场景数"] or 0) >= 30 and (edge["平均edge"] or -1) >= 0,
@@ -44,13 +66,15 @@ def build(run_replay: bool = True) -> dict:
         "消融": edge,
         "回撤": dd,
         "模拟": {"平仓笔数": len(closed), "观察天数": days, "均盈亏": round(sum(pnls) / len(pnls), 1) if pnls else None},
+        "观察": {"起点": obs["start"], "天数": days, "目标天": 90, "预计达标": target_date, "目标笔": 200},
+        "LLM角色": role_rec,
         "门槛": gates,
         "缺口": gaps,
         "判定": "已证明" if not gaps else "未证明",
     }
     STATE_DIR.mkdir(parents=True, exist_ok=True)
     (STATE_DIR / "profit_evidence.json").write_text(json.dumps(out, ensure_ascii=False, indent=2), encoding="utf-8")
-    print(json.dumps({k: out[k] for k in ("OOS", "消融", "模拟", "门槛", "缺口", "判定")}, ensure_ascii=False, indent=1))
+    print(json.dumps({k: out[k] for k in ("OOS", "消融", "模拟", "观察", "LLM角色", "门槛", "缺口", "判定")}, ensure_ascii=False, indent=1))
     return out
 
 

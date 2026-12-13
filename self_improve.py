@@ -24,6 +24,7 @@ SUITES = [
     ("state_machine", [PYTHON, "-u", "-X", "utf8", "tests/test_state_machine.py"]),
     ("fault_injection", [PYTHON, "-u", "-X", "utf8", "tests/test_fault_injection.py"]),
     ("scenarios", [PYTHON, "-u", "-X", "utf8", "tests/test_scenarios.py"]),
+    ("llm_role", [PYTHON, "-u", "-X", "utf8", "tests/test_llm_role.py"]),
 ]
 
 

@@ -73,6 +73,36 @@ def record_baseline(code: str, scenario_ts: int, horizon: int = 10) -> dict | No
     return row
 
 
+def llm_role_recommendation() -> dict:
+    """消融决策规则：配对>=30 且 edge<=0 → LLM 退到解释层不碰信号；edge>0 → 保留信号权；样本不足→维持现状。"""
+    e = edge_stats()
+    n = e["配对场景数"] or 0
+    edge = e["平均edge"]
+    if n < 30:
+        role = "signal"
+        reason = f"配对{n}<30，样本不足，维持LLM信号权"
+    elif edge is not None and edge <= 0:
+        role = "explanation"
+        reason = f"配对{n}且edge={edge}<=0：规则不输LLM，LLM退到解释层"
+    else:
+        role = "signal"
+        reason = f"配对{n}且edge={edge}>0：LLM有正贡献，保留信号权"
+    return {"role": role, "reason": reason, **e}
+
+
+def effective_role() -> str:
+    import json as _json
+
+    from .settings import STATE_DIR
+
+    try:
+        return _json.loads((STATE_DIR / "llm_role.json").read_text(encoding="utf-8")).get("role", "signal")
+    except (OSError, ValueError):
+        import os
+
+        return os.environ.get("QUANT_LLM_ROLE", "signal")
+
+
 def edge_stats() -> dict:
     """配对消融：同 scenario 的 llm 与 baseline 盈亏差。"""
     llm = {r["scenario_ts"]: r for r in store.query("SELECT * FROM practice WHERE kind='llm' AND pnl IS NOT NULL")}

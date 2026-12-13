@@ -39,6 +39,11 @@ python profit_evidence.py     # 四块证据汇总 + 放行门槛判定（如实
   已加**缺口感知手数**（按跌停缺口算每手最坏损失，限在距保本线额度内），复跑 0 次击穿、最大权益回撤 0.92%。
 - **放行门槛**（profit_evidence 全满足才谈实盘）：OOS采用≥6且均净>0；消融配对≥30且edge≥0；
   真实回放射保本线0次；模拟平仓≥200笔或观察≥90天。**半个月模拟不足以证明盈利，判定如实为"未证明"。**
+- **90 天为最优先缺口**：观察起点持久化于 `state/observation_start.json`，profit_evidence 报天数/预计达标日；
+  看门狗+计划任务保证无人值守跑满，期间不因单周盈亏调参数。
+- **LLM 角色自动降级**：消融配对≥30 且 edge≤0（规则不输LLM）→ 写 `state/llm_role.json role=explanation`，
+  候选改由规则基线+rollout闸门生成，PA/LLM 只作解释附件不碰信号（`nodes._screen` 按 effective_role 切换）；
+  edge>0 才保留信号权。切换推 QQ 告警。测试见 tests/test_llm_role.py。
 
 ## 阶段1 模拟盘覆盖两类必炸场景
 
