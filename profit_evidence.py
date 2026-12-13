@@ -48,11 +48,14 @@ def build(run_replay: bool = True) -> dict:
         prev_role = json.loads(role_path.read_text(encoding="utf-8")).get("role")
     except (OSError, json.JSONDecodeError):
         prev_role = None
-    if role_rec["配对场景数"] >= 30 and role_rec["role"] != prev_role:
+    if role_rec["role"] == "explanation" and prev_role != "explanation":
+        # 单向：自动只降级不回升；回升走 llm_role.py --promote（人工）
         role_path.write_text(json.dumps(role_rec, ensure_ascii=False), encoding="utf-8")
+        ablation._audit("demote", "auto(ablation)", prev_role, "explanation", role_rec["reason"],
+                        {"pairs": role_rec["配对场景数"], "edge": role_rec["平均edge"]})
         from workflow import notify
 
-        notify.emit("alert", f"【LLM角色切换】{role_rec['reason']}（role={role_rec['role']}）")
+        notify.emit("alert", f"【LLM角色降级·单向】{role_rec['reason']}（回升需人工批准）")
     gates = {
         "OOS采用>=6且均净>0": len(adopted) >= 6 and bool(oos_nets) and sum(oos_nets) / len(oos_nets) > 0,
         "消融配对>=30且edge>=0": (edge["配对场景数"] or 0) >= 30 and (edge["平均edge"] or -1) >= 0,

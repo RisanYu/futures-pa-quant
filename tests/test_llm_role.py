@@ -44,6 +44,29 @@ def main():
         with mock.patch.object(ablation, "baseline_decision", return_value=fake_base):
             cands = nodes._screen(state, "long")
         check("signal: PA观望无候选", not cands, f"n={len(cands)}")
+        # 单向棘轮：已降级后即使 edge>0 也不自动回升
+        role_path.write_text(json.dumps({"role": "explanation"}), encoding="utf-8")
+        with mock.patch.object(ablation, "edge_stats", return_value={"配对场景数": 40, "平均edge": 5.0,
+                                                                    "LLM平均盈亏": 5, "基线平均盈亏": 0, "edge为正比例": 80}):
+            rec = ablation.llm_role_recommendation()
+        check("单向: 降级后edge>0不自动回升", rec["role"] == "explanation", rec["reason"][:30])
+        # 阈值锁定：env 不能热改常量
+        import os
+        os.environ["QUANT_ABLATION_MIN_PAIRS"] = "5"
+        check("阈值锁定: env不改常量", ablation.ABLATION_MIN_PAIRS == 30 and ablation.ABLATION_EDGE_MAX == 0.0)
+        os.environ.pop("QUANT_ABLATION_MIN_PAIRS", None)
+        # 人工回升留审计
+        audit = STATE_DIR / "llm_role_audit.jsonl"
+        aback = audit.read_text(encoding="utf-8") if audit.exists() else None
+        ablation.human_promote("tester", "单元测试批准")
+        check("人工回升生效", ablation.effective_role() == "signal")
+        lines = audit.read_text(encoding="utf-8").splitlines() if audit.exists() else []
+        check("审计留痕(谁/何时/改前/改后)", bool(lines) and json.loads(lines[-1])["actor"] == "tester"
+              and json.loads(lines[-1])["from"] == "explanation" and json.loads(lines[-1])["to"] == "signal")
+        if aback is None:
+            audit.unlink(missing_ok=True)
+        else:
+            audit.write_text(aback, encoding="utf-8")
     finally:
         if backup is None:
             role_path.unlink(missing_ok=True)

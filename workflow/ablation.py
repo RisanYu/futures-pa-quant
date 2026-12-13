@@ -73,21 +73,62 @@ def record_baseline(code: str, scenario_ts: int, horizon: int = 10) -> dict | No
     return row
 
 
+# ── 阈值锁定（git 审计，不可热改）─────────────────────────────────────────────
+# 指标：同场景配对盈亏差 mean(LLM pnl − 基线 pnl)，元/手，含摩擦（review._forward 双边成本）。
+# 窗口：全部已累积配对（expanding，不滚动、不挑窗口），防过拟合来回切换。
+# 修改这些常量必须走 git 提交（提交即审计：谁/何时/改前值）。
+ABLATION_MIN_PAIRS = 30
+ABLATION_EDGE_MAX = 0.0  # edge <= 该值 → 降级
+ROLE_METRIC = "mean_paired_pnl_diff_llm_minus_baseline"
+ROLE_WINDOW = "expanding_all_pairs"
+
+
+def _audit(action: str, actor: str, frm, to, reason: str, extra: dict | None = None) -> None:
+    import json as _json
+
+    from .settings import STATE_DIR
+
+    rec = {"ts": __import__("datetime").datetime.now().isoformat(timespec="seconds"),
+           "action": action, "actor": actor, "from": frm, "to": to, "reason": reason,
+           "min_pairs": ABLATION_MIN_PAIRS, "edge_max": ABLATION_EDGE_MAX,
+           "metric": ROLE_METRIC, "window": ROLE_WINDOW, **(extra or {})}
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    with open(STATE_DIR / "llm_role_audit.jsonl", "a", encoding="utf-8") as out:
+        out.write(_json.dumps(rec, ensure_ascii=False) + "\n")
+
+
 def llm_role_recommendation() -> dict:
-    """消融决策规则：配对>=30 且 edge<=0 → LLM 退到解释层不碰信号；edge>0 → 保留信号权；样本不足→维持现状。"""
+    """消融决策规则 + 单向棘轮：已降级到 explanation 后不自动回升，回升须人工批准。"""
     e = edge_stats()
     n = e["配对场景数"] or 0
     edge = e["平均edge"]
-    if n < 30:
+    current = effective_role()
+    if current == "explanation":
+        return {"role": "explanation", "reason": "单向锁：已降级到解释层，回升需人工批准（llm_role.py --promote）", **e}
+    if n < ABLATION_MIN_PAIRS:
         role = "signal"
-        reason = f"配对{n}<30，样本不足，维持LLM信号权"
-    elif edge is not None and edge <= 0:
+        reason = f"配对{n}<{ABLATION_MIN_PAIRS}，样本不足，维持LLM信号权"
+    elif edge is not None and edge <= ABLATION_EDGE_MAX:
         role = "explanation"
-        reason = f"配对{n}且edge={edge}<=0：规则不输LLM，LLM退到解释层"
+        reason = f"配对{n}且edge={edge}<={ABLATION_EDGE_MAX}：规则不输LLM，LLM退到解释层"
     else:
         role = "signal"
-        reason = f"配对{n}且edge={edge}>0：LLM有正贡献，保留信号权"
+        reason = f"配对{n}且edge={edge}>{ABLATION_EDGE_MAX}：LLM有正贡献，保留信号权"
     return {"role": role, "reason": reason, **e}
+
+
+def human_promote(by: str, reason: str) -> dict:
+    """人工批准回升到信号层（唯一回升路径），留审计。"""
+    import json as _json
+
+    from .settings import STATE_DIR
+
+    prev = effective_role()
+    rec = llm_role_recommendation()
+    path = STATE_DIR / "llm_role.json"
+    path.write_text(_json.dumps({**rec, "role": "signal", "by": by, "reason": reason}, ensure_ascii=False), encoding="utf-8")
+    _audit("promote", by, prev, "signal", reason, {"pairs": rec["配对场景数"], "edge": rec["平均edge"]})
+    return {"role": "signal", "from": prev, "by": by}
 
 
 def effective_role() -> str:

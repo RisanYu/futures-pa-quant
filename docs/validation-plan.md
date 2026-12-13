@@ -44,6 +44,10 @@ python profit_evidence.py     # 四块证据汇总 + 放行门槛判定（如实
 - **LLM 角色自动降级**：消融配对≥30 且 edge≤0（规则不输LLM）→ 写 `state/llm_role.json role=explanation`，
   候选改由规则基线+rollout闸门生成，PA/LLM 只作解释附件不碰信号（`nodes._screen` 按 effective_role 切换）；
   edge>0 才保留信号权。切换推 QQ 告警。测试见 tests/test_llm_role.py。
+- **开关三锁**：①**单向棘轮**——降级后不自动爬回，回升唯一路径 `python llm_role.py --promote --by 人 --reason 理由`；
+  ②**阈值锁定**——`ABLATION_MIN_PAIRS=30 / ABLATION_EDGE_MAX=0.0`、指标=全量累积配对平均盈亏差(含摩擦)、
+  窗口=expanding 不滚动，均为 ablation.py 常量，**不可 env 热改**，改常量必须 git 提交；
+  ③**审计**——`state/llm_role_audit.jsonl` 记 谁/何时/改前/改后/理由/当时阈值；git 提交本身即阈值变更审计。
 
 ## 阶段1 模拟盘覆盖两类必炸场景
 
