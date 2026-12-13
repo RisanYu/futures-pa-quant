@@ -1,0 +1,95 @@
+/* TalyxTerminal 风格设计系统：纯黑、扁平面板、1px 细边、小圆角、橙色 accent、高密度表格 */
+:root {
+  --bg: #0a0a0a;
+  --panel: #0f1011;
+  --panel2: #141517;
+  --edge: #232527;
+  --edge2: #1d1f21;
+  --ink: #e6e8ea;
+  --muted: #8b9096;
+  --accent: #f36b21;
+  --up: #ef5350;    /* 红=涨/盈利（国内习惯） */
+  --down: #26a69a;  /* 绿=跌/亏损 */
+  --warn: #fbbf24;
+}
+body {
+  background: var(--bg) !important;
+  background-image: none !important;
+  font-size: 13px;
+  color: var(--ink);
+}
+main { max-width: 1440px !important; padding: 12px 14px 40px !important; }
+.glass {
+  background: var(--panel) !important;
+  border: 1px solid var(--edge) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  border-radius: 6px !important;
+  box-shadow: none !important;
+}
+/* 顶部工作区工具栏 */
+header.glass, .toolbar {
+  display: flex; align-items: center; gap: 14px;
+  padding: 8px 14px !important; margin-bottom: 12px !important;
+  background: #0c0d0e !important; border-radius: 6px !important;
+}
+.brand { font-weight: 600; font-size: 14px; color: var(--ink); white-space: nowrap; }
+.brand small { color: var(--muted); font-weight: 400; margin-left: 6px; font-size: 11px; }
+.tabs { display: flex; gap: 2px; }
+.tabs a {
+  color: var(--muted); text-decoration: none; font-size: 13px;
+  padding: 6px 12px; border-bottom: 2px solid transparent; white-space: nowrap;
+}
+.tabs a:hover { color: var(--ink); background: var(--panel2); }
+.tabs a.on { color: var(--ink); border-bottom-color: var(--accent); }
+.toolbar .status { margin-left: 0; }
+.toolbar .time { margin-left: auto; text-align: right; font-size: 11px; color: var(--muted); line-height: 1.5; }
+h1 { font-size: 15px !important; font-weight: 600; }
+h2 { font-size: 13px !important; font-weight: 600; color: var(--ink); margin-bottom: 10px !important; }
+.sub, .label { font-size: 12px !important; color: var(--muted); }
+a { color: var(--accent); }
+/* 统计卡：高密度 */
+.stats { gap: 8px !important; margin: 10px 0 !important; }
+.stat { padding: 10px 12px !important; }
+.stat .k { font-size: 11px !important; color: var(--muted); }
+.stat .v { font-size: 19px !important; margin-top: 3px !important; font-variant-numeric: tabular-nums; }
+.stat .d { font-size: 11px !important; margin-top: 2px !important; }
+.hero { padding: 14px 16px 10px !important; }
+.big { font-size: 34px !important; font-variant-numeric: tabular-nums; }
+.big small { font-size: 14px !important; }
+canvas { height: 200px; }
+#kline { height: 340px !important; }
+/* 表格：终端密度 */
+.table-card, .card { padding: 12px 14px !important; margin-bottom: 10px !important; }
+table { font-size: 12px !important; }
+th { font-size: 11px !important; color: var(--muted); padding: 0 8px 6px !important; font-weight: 400; }
+td { padding: 6px 8px !important; border-top: 1px solid var(--edge2) !important; }
+tr:hover td { background: var(--panel2); }
+.tag { border-radius: 4px !important; background: var(--panel2) !important; font-size: 11px !important; padding: 1px 7px !important; }
+.sel, select {
+  background: var(--panel2) !important; color: var(--ink) !important;
+  border: 1px solid var(--edge) !important; border-radius: 4px !important;
+  padding: 4px 8px !important; font-size: 12px !important;
+}
+.friction { padding: 8px 14px !important; margin-bottom: 10px !important; font-size: 12px !important; gap: 6px 18px !important; }
+.friction .k, .friction .note { font-size: 11px !important; }
+.log { font-size: 11px !important; color: var(--muted); }
+.reason { font-size: 11px !important; max-width: 300px; }
+.chain { font-size: 12px !important; line-height: 1.8; }
+.chain b { color: var(--accent); }
+.grid2 { gap: 10px !important; }
+.dot.on { background: var(--down); box-shadow: 0 0 0 3px rgba(38, 166, 154, 0.15); }
+/* 底部状态条 */
+.statusbar {
+  display: flex; gap: 16px; align-items: center;
+  padding: 6px 14px; margin-top: 12px;
+  background: #0c0d0e; border: 1px solid var(--edge); border-radius: 6px;
+  font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums;
+}
+.statusbar b { color: var(--ink); font-weight: 500; }
+.statusbar .sp { margin-left: auto; }
+@media (max-width: 900px) {
+  .stats { grid-template-columns: repeat(2, 1fr) !important; }
+  .toolbar { flex-wrap: wrap; }
+  .grid2 { grid-template-columns: 1fr !important; }
+}

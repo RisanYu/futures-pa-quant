@@ -39,22 +39,21 @@
   .heatcell b { display:block; font-size:15px; margin-top:2px; }
   @media (max-width:720px){ .stats{grid-template-columns:repeat(2,1fr);} }
 </style>
+<link rel="stylesheet" href="/terminal.css">
 </head>
 <body>
 <main>
-  <header class="glass">
-    <div>
-      <h1>决策复盘</h1>
-      <div class="sub">每笔决策对照真实后续 K 线：开仓盈亏、跳过是躲过还是错过、不下单后有没有大行情。<a href="/">← 返回实时监控</a></div>
-    </div>
-    <div>
-      <select id="days" class="sel">
-        <option value="7">近 7 天</option>
-        <option value="14" selected>近 14 天</option>
-        <option value="30">近 30 天</option>
-        <option value="90">近 90 天</option>
-      </select>
-    </div>
+  <header class="glass toolbar">
+    <div class="brand">期货终端<small>复盘</small></div>
+    <nav class="tabs">
+      <a href="/">实时</a><a class="on" href="/review">复盘</a><a href="/training">训练/策略</a><a href="/quantstats">评估</a>
+    </nav>
+    <select id="days" class="sel">
+      <option value="7">近 7 天</option>
+      <option value="14" selected>近 14 天</option>
+      <option value="30">近 30 天</option>
+      <option value="90">近 90 天</option>
+    </select>
   </header>
 
   <section class="stats" id="stats"></section>

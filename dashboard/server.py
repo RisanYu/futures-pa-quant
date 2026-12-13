@@ -435,6 +435,8 @@ class Handler(BaseHTTPRequestHandler):
             query = parse_qs(urlparse(self.path).query)
             body = json.dumps(_strategy((query.get("code") or ["fg"])[0]), ensure_ascii=False).encode("utf-8")
             content_type = "application/json; charset=utf-8"
+        elif route in ("/terminal.css",):
+            body, content_type = (Path(__file__).with_name("terminal.css")).read_bytes(), "text/css; charset=utf-8"
         elif route in ("/quantstats",):
             p = STATE_DIR / "quantstats_report.html"
             if p.exists():

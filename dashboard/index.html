@@ -81,18 +81,19 @@
     .table-card { overflow-x: auto; }
   }
 </style>
+<link rel="stylesheet" href="/terminal.css">
 </head>
 <body>
 <main>
-  <header class="glass">
-    <div>
-      <h1>期货模拟盘 · 实时浮盈浮亏</h1>
-      <div class="status"><span class="dot" id="dot"></span><span id="statusText">正在连接…</span></div>
-    </div>
+  <header class="glass toolbar">
+    <div class="brand">期货终端<small>FUTURES TERMINAL</small></div>
+    <nav class="tabs">
+      <a class="on" href="/">实时</a><a href="/review">复盘</a><a href="/training">训练/策略</a><a href="/quantstats">评估</a>
+    </nav>
+    <div class="status"><span class="dot" id="dot"></span><span id="statusText">正在连接…</span></div>
     <div class="time">
       <div id="quotesAt">行情时间 —</div>
       <div id="initialCash">初始资金 —</div>
-      <div><a href="/review" style="color:#8ab4ff;text-decoration:none">决策复盘 →</a> · <a href="/training" style="color:#8ab4ff;text-decoration:none">训练/策略 →</a> · <a href="/quantstats" style="color:#8ab4ff;text-decoration:none">评估报告 →</a></div>
     </div>
   </header>
 

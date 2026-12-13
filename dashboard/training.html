@@ -39,14 +39,15 @@
   .grid2 { display:grid; grid-template-columns:1fr 1fr; gap:16px; }
   @media (max-width:820px){ .stats{grid-template-columns:repeat(2,1fr);} .grid2{grid-template-columns:1fr;} }
 </style>
+<link rel="stylesheet" href="/terminal.css">
 </head>
 <body>
 <main>
-  <header class="glass">
-    <div>
-      <h1>训练 / 拟合 / 策略</h1>
-      <div class="sub">因子挖掘进度 · 样本外拟合检验 · 训练用K线与成交标记 · 操作记录 · 背后策略链。<a href="/">← 实时监控</a> · <a href="/review">决策复盘</a></div>
-    </div>
+  <header class="glass toolbar">
+    <div class="brand">期货终端<small>训练/策略</small></div>
+    <nav class="tabs">
+      <a href="/">实时</a><a href="/review">复盘</a><a class="on" href="/training">训练/策略</a><a href="/quantstats">评估</a>
+    </nav>
     <select id="sym" class="sel"></select>
   </header>
 
