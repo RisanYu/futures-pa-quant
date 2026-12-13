@@ -210,7 +210,7 @@ class LiveBackend:
 
     def order_state(self, orderid: str) -> dict:
         with self._lock:
-            return dict(self._orders.get(orderid, {"status": "pending"}))
+            return dict(self._orders.get(orderid, {"status": "submitting"}))
 
     def cancel(self, orderid: str) -> bool:
         from vnpy.trader.object import CancelRequest

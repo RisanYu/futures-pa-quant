@@ -16,9 +16,9 @@ ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
 
 from workflow.calendar import is_trading_day
-from workflow.settings import PYTHON
 
-PYTHONW = PYTHON.replace("python.exe", "pythonw.exe")
+PYTHON = r"E:\quant\.venv\Scripts\python.exe"
+PYTHONW = r"E:\quant\.venv\Scripts\pythonw.exe"
 STATE = ROOT / "state"
 LOG = STATE / "watchdog.log"
 
@@ -121,6 +121,11 @@ def main() -> None:
 
     # CPU 闲置就挖因子：交易日 8:00-15:30 之外、非交易日全天；练习在跑时让路
     busy = is_trading_day(now.date()) and clock(8, 0) <= now.time() <= clock(15, 30)
+    # 自改进循环：每日空闲时跑一轮 测试→记录→回归告警
+    si_marker = STATE / f"self_improve_{now:%Y%m%d}.done"
+    if not busy and not si_marker.exists() and not running("self_improve.py"):
+        start_logged(["-u", "-X", "utf8", "self_improve.py"], STATE / "self_improve.log")
+        started.append("自改进循环")
     if not busy and not running("nightly_mine.py") and not running("alpha_worker.py") and not running("nightly_practice.py"):
         start_logged(["-u", "-X", "utf8", "nightly_mine.py", "--steps", "1000"], STATE / "nightly_mine.log")
         started.append("夜间挖掘")

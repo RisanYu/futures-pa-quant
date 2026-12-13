@@ -144,8 +144,9 @@ class JumpBackend:
 
 
 class FastClock(executor.Clock):
-    def time(self): return 0.0
-    def sleep(self, s): pass
+    def __init__(self): self.t = 0.0
+    def time(self): return self.t
+    def sleep(self, s): self.t += s
 
 
 def case_slippage_chase():

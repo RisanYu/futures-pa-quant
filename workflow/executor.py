@@ -141,7 +141,7 @@ def _execute_locked(backend: Backend, intent: OrderIntent, params: ExecParams, c
                 break
             clock.sleep(0.05)
         state = backend.order_state(orderid)
-        status = state.get("status", "pending")
+        status = state.get("status", "unknown")
 
         if status in ("filled", "partial"):
             result.status = status
@@ -178,17 +178,18 @@ def _execute_locked(backend: Backend, intent: OrderIntent, params: ExecParams, c
             result.actions.append(f"skip_{kind}")
             return result
 
-        # 无回执（pending）：先对账拿柜台权威状态，防"已成交但丢回执"导致补单双重开仓
-        if status == "pending" and hasattr(backend, "reconcile"):
+        # 无回执（submitting/unknown=柜台未确认接受）：先对账拿权威状态，防"已成交但丢回执"补单双重开仓。
+        # pending/not_traded=已接受未成交，属正常限价挂单，走滑点追单逻辑而非 ghost。
+        if status in ("submitting", "unknown") and hasattr(backend, "reconcile"):
             backend.reconcile()
             state = backend.order_state(orderid)
-            status = state.get("status", "pending")
+            status = state.get("status", "unknown")
             if status in ("filled", "partial"):
                 result.status = status
                 result.filled_volume = state.get("filled_volume", 0)
                 result.avg_price = state.get("avg_price")
                 return result
-        if status == "pending":
+        if status in ("submitting", "unknown"):
             backend.cancel(orderid)
             result.status = "abandoned"
             result.error = "柜台无回执，撤单后放弃，待对账确认（防双重开仓）"
