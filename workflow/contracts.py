@@ -47,8 +47,24 @@ def sessions_for(code: str, day: datetime) -> list[tuple[datetime, datetime]]:
     return out
 
 
+def _own_night(code: str, day: datetime):
+    n = NIGHT_SESSION.get(code)
+    if n and (is_trading_day(day.date()) or day.weekday() == 4):
+        return (datetime.combine(day.date(), n[0]), datetime.combine(day.date(), n[1]))
+    return None
+
+
+def active_sessions(code: str, now: datetime) -> list[tuple[datetime, datetime]]:
+    """当前时刻可能处于的交易区间：归属今日的昨夜盘+今日日盘+今日夜盘（归属下一交易日）。"""
+    out = sessions_for(code, now)
+    own = _own_night(code, now)
+    if own:
+        out.append(own)
+    return out
+
+
 def in_session(code: str, now: datetime) -> bool:
-    return any(s <= now < e for s, e in sessions_for(code, now))
+    return any(s <= now < e for s, e in active_sessions(code, now))
 
 
 def is_bar_closed(code: str, ts: int, tf_min: int, now: datetime) -> bool:
@@ -57,7 +73,7 @@ def is_bar_closed(code: str, ts: int, tf_min: int, now: datetime) -> bool:
     end = start + timedelta(minutes=tf_min)
     if now < end:
         return False
-    return any(s <= start and end <= e for s, e in sessions_for(code, start))
+    return any(s <= start and end <= e for s, e in active_sessions(code, start))
 
 
 def detect_limit(code: str, prev_close: float, high: float, low: float) -> str | None:

@@ -95,7 +95,7 @@ def series_quality(code: str, tf: str, now: datetime) -> tuple[list[str], list[s
         import json as _json
 
         hist = _json.loads((STATE_DIR / "ingest_anomalies.json").read_text(encoding="utf-8"))
-        recent = [h for h in hist if h["code"] == code and h["tf"] == tf and (now - datetime.fromisoformat(h["ts"])).total_seconds() < 86400]
+        recent = [h for h in hist if h["code"] == code and h["tf"] == tf and (datetime.now() - datetime.fromisoformat(h["ts"])).total_seconds() < 86400]
         if recent:
             stop.append(f"{code} {tf}: 入库时间戳倒退/重复 {len(recent)} 次")
     except (OSError, ValueError):
@@ -118,6 +118,12 @@ def series_quality(code: str, tf: str, now: datetime) -> tuple[list[str], list[s
             gap = True
             cont.append(f"{code} {tf}: 缺根 {da:%m-%d %H:%M}→{db:%m-%d %H:%M}（回补后继续）")
             break
+    if tf.isdigit() and contracts.in_session(code, now):
+        last = datetime.fromtimestamp(ts[-1])
+        age = (now - last).total_seconds() / 60
+        if age > int(tf) * 1.6 + 1:
+            gap = True
+            cont.append(f"{code} {tf}: 最新K线过期 {age:.0f}min（回补后继续）")
     if len(df) >= 2:
         pc, po = float(df["close"].iloc[-2]), float(df["open"].iloc[-1])
         if contracts.detect_rollover(code, pc, po):
@@ -138,11 +144,11 @@ def gate(now: datetime | None = None) -> tuple[str, list[str]]:
     halted = is_day_halted(now)
     if halted:
         return LEVEL_STOP, [halted]
-    if not _in_session(now.time()):
-        return LEVEL_OK, []
-    from . import market_data as md, sources, store
+    from . import contracts, market_data as md, sources, store
     from .settings import UNIVERSE
 
+    if not any(contracts.in_session(v.code, now) for v in UNIVERSE):
+        return LEVEL_OK, []
     stop: list[str] = []
     cont: list[str] = []
     qa = md.quote_age_seconds()
@@ -158,12 +164,12 @@ def gate(now: datetime | None = None) -> tuple[str, list[str]]:
                     store.upsert_candles(v.code, tf, df, src=src)
                     s2, c2, gap2 = series_quality(v.code, tf, now)
                     if not gap2:
-                        cont += [x for x in c if "缺根" in x]
+                        cont += [x for x in c if "缺根" in x or "过期" in x]
                         stop += s2
                         continue
                 except Exception:  # noqa: BLE001
                     pass
-                stop += [x for x in c if "缺根" in x]  # 补不上→必须停
+                stop += [x for x in c if "缺根" in x or "过期" in x]  # 补不上→必须停
             else:
                 cont += c
     if stop:

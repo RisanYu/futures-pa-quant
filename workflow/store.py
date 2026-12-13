@@ -89,8 +89,9 @@ def upsert_candles(code: str, tf: str, df: pd.DataFrame, src: str = "sina") -> i
         row = conn.execute("SELECT MAX(ts) AS m FROM candles WHERE code=? AND tf=?", (code, tf)).fetchone()
         max_ts = int(row["m"]) if row and row["m"] is not None else None
     anomalies = []
-    if max_ts is not None:
-        anomalies = [int(t) for t in df["time"] if int(t) <= max_ts]
+    if max_ts is not None and int(df["time"].max()) < max_ts:
+        # 源头部回退（新交付的最大ts比已有还旧）才判倒退；回补历史旧bar属正常，不记异常
+        anomalies = [max_ts]
     if anomalies:
         import json as _json
         from datetime import datetime as _dt

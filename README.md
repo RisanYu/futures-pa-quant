@@ -129,11 +129,15 @@ Windows 无人值守：用「任务计划程序」每 10 分钟调用 `watchdog.
 - **按品种滑点**：`QUANT_SLIPPAGE_TICKS_<code>` 覆盖（玻璃/纯碱等最小变动价位不同）。
 - **先 SimNow 不碰实盘**：`setting.程序化已报备` 未置 true 时实盘报单直接拒绝。
 
-## 8. 测试
+## 8. 测试与验证路线
 
 ```bash
-python tests/test_executor.py    # 执行层拒单/断连/滑点/在途锁/ghost-safe
+python tests/test_executor.py          # 执行层拒单/断连/滑点/在途锁/ghost-safe
+python tests/test_fault_injection.py   # 断网/删K/改时间戳/极端波动/换月/启动对账
+python tests/test_scenarios.py         # 换月跳空+封板 穿过 止损/风控/闸门
 ```
+
+验证路线（工程归零 → SimNow → 极小资金实盘；**不因单周盈亏调参数**）见 [docs/validation-plan.md](docs/validation-plan.md)。
 
 ## 9. Alpha 衰减与参数保护（开源边界）
 
