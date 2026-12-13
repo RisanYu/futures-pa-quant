@@ -26,12 +26,13 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from workflow.risk import daily_principal, floor_equity, notional_value, phase, risk_budget
-from workflow.settings import CASH_RESERVE_PCT, DATA_DIR, PAPER_ACCOUNT_PATH, PENDING_ORDERS_PATH, STATE_DIR, UNIVERSE  # noqa: E402
+from workflow.settings import ALPHA_WORK_DIR, CASH_RESERVE_PCT, DATA_DIR, PAPER_ACCOUNT_PATH, PENDING_ORDERS_PATH, STATE_DIR, UNIVERSE  # noqa: E402
 
 HOST, PORT = "127.0.0.1", 3000
 PUBLIC_PORT = 8443
 INDEX = Path(__file__).with_name("index.html")
 REVIEW = Path(__file__).with_name("review.html")
+TRAINING = Path(__file__).with_name("training.html")
 LAST_RUN = STATE_DIR / "last_run.json"
 PID_PATH = STATE_DIR / "dashboard.pid"
 TOKEN_PATH = STATE_DIR / "access_token.txt"
@@ -264,6 +265,91 @@ def _trades() -> dict:
     return {"fills": fills, "pending": pending}
 
 
+def _training() -> dict:
+    """训练/拟合状态：步数/目标/是否在训/得分/策略链/样本外对比/过拟合警示。"""
+    import re as _re
+    import subprocess
+
+    from workflow import store
+    from workflow.calendar import is_trading_day
+
+    now = datetime.now()
+    log_path = STATE_DIR / "nightly_mine.log"
+    try:
+        lines = log_path.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        lines = []
+    target = 1000
+    for line in reversed(lines):
+        m = _re.search(r"目标提升到 (\d+)", line) or _re.search(r"目标 (\d+) 步", line)
+        if m:
+            target = int(m.group(1))
+            break
+    running_codes = set()
+    try:
+        q = ("Get-CimInstance Win32_Process -Filter \"Name='python.exe' or Name='pythonw.exe' or Name='python3.13.exe' or Name='pythonw3.13.exe'\" | "
+             "Where-Object { $_.CommandLine -like '*alpha_worker.py*' } | Select-Object -ExpandProperty CommandLine")
+        out = subprocess.run(["powershell", "-NoProfile", "-Command", q], capture_output=True, timeout=30).stdout.decode("gbk", "replace")
+        for mm in _re.finditer(r"--data-file[ =]\S*?(\w+)_D1\.parquet", out):
+            running_codes.add(mm.group(1))
+    except Exception:  # noqa: BLE001
+        pass
+    deadline = now.replace(hour=8, minute=0, second=0, microsecond=0)
+    from datetime import timedelta as _td
+
+    while deadline <= now or not is_trading_day(deadline.date()):
+        deadline += _td(days=1)
+    symbols = []
+    for v in UNIVERSE:
+        ck = sorted((ALPHA_WORK_DIR / "checkpoints").glob(f"ckpt_{v.code}_step_*.pt"))
+        steps = int(ck[-1].stem.rsplit("_", 1)[-1]) if ck else 0
+        best, metrics = {}, {}
+        try:
+            best = json.loads((ALPHA_WORK_DIR / "strategies" / f"best_{v.code}.json").read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            pass
+        try:
+            metrics = json.loads((ALPHA_WORK_DIR / f"metrics_{v.code}.json").read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            pass
+        oos = metrics.get("oos") or {}
+        tr, oo = metrics.get("total_return"), oos.get("total_return")
+        if oo is None:
+            fit = "无样本外"
+        elif oo < 0:
+            fit = "样本外亏损"
+        elif tr and tr > 0 and oo < 0.3 * tr:
+            fit = "疑似过拟合"
+        else:
+            fit = "样本外确认"
+        symbols.append({
+            "code": v.code, "name": v.name, "steps": steps, "target": target,
+            "running": v.code in running_codes, "score": best.get("best_score"),
+            "train_steps": best.get("train_steps"), "formula": best.get("formula_decoded"),
+            "metrics": metrics, "fit": fit,
+        })
+    return {"symbols": symbols, "target": target, "deadline": deadline.strftime("%m-%d %H:%M"),
+            "log_tail": lines[-6:], "updated_at": now.strftime("%H:%M:%S")}
+
+
+def _strategy(code: str) -> dict:
+    from workflow import store
+
+    best, metrics = {}, {}
+    try:
+        best = json.loads((ALPHA_WORK_DIR / "strategies" / f"best_{code}.json").read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        pass
+    try:
+        metrics = json.loads((ALPHA_WORK_DIR / f"metrics_{code}.json").read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        pass
+    decisions = store.query("SELECT ts, pa_order_type, pa_direction, pa_confidence, pa_reason, manager_lots, manager_reason, rollout_json FROM decisions WHERE code=? ORDER BY id DESC LIMIT 12", (code,))
+    practice = store.query("SELECT ts, kind, scenario_ts, direction, order_type, exit_kind, pnl FROM practice WHERE code=? ORDER BY id DESC LIMIT 12", (code,))
+    fills = [f for f in _trades()["fills"] if f.get("code") == code]
+    return {"best": best, "metrics": metrics, "decisions": decisions, "practice": practice, "fills": fills}
+
+
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:  # noqa: N802
         route = urlparse(self.path).path
@@ -342,6 +428,15 @@ class Handler(BaseHTTPRequestHandler):
 
             body = json.dumps(sources.status(), ensure_ascii=False).encode("utf-8")
             content_type = "application/json; charset=utf-8"
+        elif self.path.startswith("/api/training"):
+            body = json.dumps(_training(), ensure_ascii=False).encode("utf-8")
+            content_type = "application/json; charset=utf-8"
+        elif self.path.startswith("/api/strategy"):
+            query = parse_qs(urlparse(self.path).query)
+            body = json.dumps(_strategy((query.get("code") or ["fg"])[0]), ensure_ascii=False).encode("utf-8")
+            content_type = "application/json; charset=utf-8"
+        elif route in ("/training", "/training.html"):
+            body, content_type = TRAINING.read_bytes(), "text/html; charset=utf-8"
         elif self.path.startswith("/api/heatmap"):
             from workflow import review
 

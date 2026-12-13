@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>训练 / 拟合 / 策略 · 期货模拟盘</title>
+<style>
+  :root { --ink:#e8ecf5; --muted:#97a0b5; --up:#ff6b6b; --down:#34d399; --warn:#fbbf24; --edge:rgba(255,255,255,0.12); }
+  * { box-sizing:border-box; }
+  body { margin:0; min-height:100vh; color:var(--ink); font-family:"Segoe UI","Microsoft YaHei","PingFang SC",sans-serif;
+    background:#0a0e1a; background-image:radial-gradient(900px 500px at 15% -10%, rgba(70,100,220,0.28), transparent 60%),
+      radial-gradient(800px 500px at 95% 0%, rgba(150,80,200,0.18), transparent 60%); background-attachment:fixed; }
+  main { max-width:1100px; margin:0 auto; padding:28px 20px 48px; }
+  .glass { background:rgba(255,255,255,0.07); border:1px solid var(--edge); backdrop-filter:blur(18px);
+    -webkit-backdrop-filter:blur(18px); border-radius:20px; box-shadow:0 18px 40px rgba(0,0,0,0.28); }
+  header { display:flex; align-items:center; justify-content:space-between; gap:16px; padding:18px 24px; margin-bottom:20px; }
+  h1 { font-size:20px; margin:0; font-weight:600; }
+  h2 { font-size:15px; margin:0 0 14px; font-weight:600; }
+  a { color:#8ab4ff; text-decoration:none; }
+  .sub { font-size:13px; color:var(--muted); margin-top:6px; line-height:1.6; }
+  .sel { background:rgba(255,255,255,0.08); color:var(--ink); border:1px solid var(--edge); border-radius:8px; padding:4px 8px; font-size:13px; }
+  .stats { display:grid; grid-template-columns:repeat(5,1fr); gap:14px; margin:16px 0; }
+  .stat { padding:16px 18px; }
+  .stat .k { font-size:13px; color:var(--muted); }
+  .stat .v { font-size:22px; font-weight:600; margin-top:6px; font-variant-numeric:tabular-nums; }
+  .stat .d { font-size:12px; color:var(--muted); margin-top:4px; }
+  .card { padding:22px 24px; margin-bottom:16px; }
+  table { width:100%; border-collapse:collapse; font-size:13px; font-variant-numeric:tabular-nums; }
+  th { text-align:right; font-weight:400; color:var(--muted); padding:0 8px 10px; white-space:nowrap; }
+  th:first-child, td:first-child { text-align:left; padding-left:0; }
+  td { text-align:right; padding:9px 8px; border-top:1px solid rgba(255,255,255,0.07); }
+  .tag { display:inline-block; padding:1px 8px; border-radius:6px; font-size:12px; background:rgba(255,255,255,0.08); }
+  .good { color:var(--down); } .bad { color:var(--up); } .warn { color:var(--warn); } .muted { color:var(--muted); }
+  .chain { font-size:13px; line-height:1.9; word-break:break-all; }
+  .chain b { color:#8ab4ff; font-weight:600; }
+  canvas { display:block; width:100%; height:320px; }
+  .reason { max-width:340px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--muted); font-size:12px; }
+  .log { font-family:Consolas,monospace; font-size:12px; color:var(--muted); white-space:pre-wrap; line-height:1.7; }
+  .grid2 { display:grid; grid-template-columns:1fr 1fr; gap:16px; }
+  @media (max-width:820px){ .stats{grid-template-columns:repeat(2,1fr);} .grid2{grid-template-columns:1fr;} }
+</style>
+</head>
+<body>
+<main>
+  <header class="glass">
+    <div>
+      <h1>训练 / 拟合 / 策略</h1>
+      <div class="sub">因子挖掘进度 · 样本外拟合检验 · 训练用K线与成交标记 · 操作记录 · 背后策略链。<a href="/">← 实时监控</a> · <a href="/review">决策复盘</a></div>
+    </div>
+    <select id="sym" class="sel"></select>
+  </header>
+
+  <section class="stats" id="stats"></section>
+
+  <section class="glass card">
+    <h2>拟合状态（全样本 vs 样本外后30%） <span id="fitbadge" class="tag"></span></h2>
+    <table id="fit"></table>
+    <div class="sub" id="fitnote"></div>
+  </section>
+
+  <section class="glass card">
+    <h2>训练用K线（日线） <span class="muted" style="font-weight:400;font-size:12px">琥珀虚线=样本外分界(70%)；▲开多 ▼开空 ■平仓</span></h2>
+    <canvas id="kline"></canvas>
+  </section>
+
+  <div class="grid2">
+    <section class="glass card">
+      <h2>背后策略（AlphaMaster 最优公式）</h2>
+      <div class="chain" id="chain"></div>
+      <div class="sub" id="chainmeta"></div>
+    </section>
+    <section class="glass card">
+      <h2>最近决策与理由</h2>
+      <table id="dec"></table>
+    </section>
+  </div>
+
+  <section class="glass card">
+    <h2>操作记录（该品种成交）</h2>
+    <table id="ops"></table>
+  </section>
+
+  <div class="grid2">
+    <section class="glass card">
+      <h2>AI练习 vs 无LLM基线（同场景）</h2>
+      <table id="prac"></table>
+    </section>
+    <section class="glass card">
+      <h2>挖掘日志尾</h2>
+      <div class="log" id="log"></div>
+    </section>
+  </div>
+</main>
+<script>
+const fmt = (v,d=2) => v==null ? "—" : Number(v).toFixed(d);
+const pnlCls = v => v==null ? "muted" : v>0 ? "bad" : v<0 ? "good" : "muted";
+const fitCls = f => f==="样本外确认" ? "good" : f==="疑似过拟合" ? "warn" : f==="样本外亏损" ? "bad" : "muted";
+let CUR = "fg", BARS = [], FILLS = [];
+
+function card(k,v,d){ return `<div class="glass stat"><div class="k">${k}</div><div class="v">${v}</div><div class="d">${d||""}</div></div>`; }
+
+async function loadTraining(){
+  const t = await (await fetch("/api/training")).json();
+  const sel = document.getElementById("sym");
+  if (!sel.options.length) sel.innerHTML = t.symbols.map(s=>`<option value="${s.code}">${s.name}</option>`).join("");
+  sel.value = CUR;
+  const s = t.symbols.find(x=>x.code===CUR) || t.symbols[0];
+  document.getElementById("stats").innerHTML =
+    card("当前步数", s.steps, `目标 ${s.target} · ${s.running?"<span class='good'>训练中</span>":"排队/空闲"}`) +
+    card("训练得分", fmt(s.score,3), `train_steps ${s.train_steps??"—"}`) +
+    card("拟合判定", `<span class="${fitCls(s.fit)}">${s.fit}</span>`, "全样本 vs 样本外") +
+    card("挖掘截止", t.deadline, "到点必停·让位盘中") +
+    card("刷新", t.updated_at, "每30秒自动");
+  const m = s.metrics||{}, o = m.oos||{};
+  document.getElementById("fitbadge").textContent = s.fit;
+  document.getElementById("fitbadge").className = "tag " + fitCls(s.fit);
+  document.getElementById("fit").innerHTML =
+    `<tr><th></th><th>总收益</th><th>夏普</th><th>索提诺</th><th>交易数</th><th>胜率</th></tr>` +
+    `<tr><td>全样本</td><td class="${pnlCls(m.total_return)}">${fmt(m.total_return)}</td><td>${fmt(m.sharpe)}</td><td>${fmt(m.sortino)}</td><td>${m.n_trades??"—"}</td><td>${m.win_rate==null?"—":(m.win_rate*100).toFixed(1)+"%"}</td></tr>` +
+    `<tr><td>样本外</td><td class="${pnlCls(o.total_return)}">${fmt(o.total_return)}</td><td>${fmt(o.sharpe)}</td><td>${fmt(o.sortino)}</td><td>${o.n_trades??"—"}</td><td>${o.win_rate==null?"—":(o.win_rate*100).toFixed(1)+"%"}</td></tr>`;
+  document.getElementById("fitnote").textContent =
+    s.fit==="疑似过拟合" ? "警示：样本外收益不足全样本30%，策略可能记住噪声而非规律；采用门槛要求样本外独立为正。" :
+    s.fit==="样本外亏损" ? "警示：样本外为负，该策略未通过采用门槛，不会进入实盘候选。" :
+    s.fit==="样本外确认" ? "样本外独立为正且笔数达标，通过双门槛。" : "尚无样本外回测结果。";
+  document.getElementById("log").textContent = (t.log_tail||[]).join("\n");
+}
+
+async function loadStrategy(){
+  const d = await (await fetch("/api/strategy?code="+CUR)).json();
+  const b = d.best||{};
+  document.getElementById("chain").innerHTML = b.formula_decoded
+    ? b.formula_decoded.split("->").map(x=>`<b>${x.trim()}</b>`).join(" → ")
+    : "<span class='muted'>暂无策略</span>";
+  document.getElementById("chainmeta").textContent =
+    `得分 ${fmt(b.best_score,3)} · 训练步数 ${b.train_steps??"—"} · 数据 ${b.data_file??"—"} · 词表 ${b.vocab_version??"—"}`;
+  document.getElementById("dec").innerHTML =
+    `<tr><th>时间</th><th>PA</th><th>信心</th><th>经理手数</th><th>理由</th></tr>` +
+    (d.decisions||[]).map(x=>`<tr><td>${(x.ts||"").replace("T"," ").slice(5,16)}</td><td>${x.pa_order_type||"—"}${x.pa_direction?(x.pa_direction==="long"?"多":"空"):""}</td><td>${x.pa_confidence??"—"}</td><td>${x.manager_lots??"—"}</td><td class="reason" title="${(x.manager_reason||x.pa_reason||"").replace(/"/g,"&quot;")}">${x.manager_reason||x.pa_reason||""}</td></tr>`).join("");
+  document.getElementById("ops").innerHTML =
+    `<tr><th>时间</th><th>动作</th><th>手数</th><th>价格</th><th>杠杆</th><th>盈亏</th><th>费用</th><th>原因</th></tr>` +
+    (d.fills||[]).map(f=>`<tr><td>${f.time}</td><td>${f.action}</td><td>${f.volume}</td><td>${fmt(f.price,1)}</td><td>${f.leverage??"—"}x</td><td class="${pnlCls(f.pnl)}">${fmt(f.pnl,0)}</td><td>${fmt(f.fee,2)}</td><td class="reason">${f.reason||""}</td></tr>`).join("") || "<tr><td colspan=8 class='muted'>该品种暂无成交</td></tr>";
+  document.getElementById("prac").innerHTML =
+    `<tr><th>场景</th><th>类型</th><th>方向</th><th>结果</th><th>盈亏</th></tr>` +
+    (d.practice||[]).map(p=>`<tr><td>${new Date(p.scenario_ts*1000).toISOString().slice(0,10)}</td><td>${p.kind==="llm"?"LLM":"基线"}</td><td>${p.direction||"观望"}</td><td>${p.exit_kind||"—"}</td><td class="${pnlCls(p.pnl)}">${fmt(p.pnl,0)}</td></tr>`).join("") || "<tr><td colspan=5 class='muted'>暂无练习记录</td></tr>";
+  FILLS = d.fills||[];
+}
+
+async function loadKline(){
+  const k = await (await fetch("/api/kline?code="+CUR)).json();
+  BARS = k.bars||[];
+  draw();
+}
+
+function draw(){
+  const cv = document.getElementById("kline");
+  const dpr = window.devicePixelRatio||1;
+  const W = cv.clientWidth, H = cv.clientHeight;
+  cv.width = W*dpr; cv.height = H*dpr;
+  const ctx = cv.getContext("2d"); ctx.scale(dpr,dpr);
+  ctx.clearRect(0,0,W,H);
+  if (!BARS.length) return;
+  const n = BARS.length, pad = 8;
+  const hi = Math.max(...BARS.map(b=>b.h)), lo = Math.min(...BARS.map(b=>b.l));
+  const y = v => pad + (hi-v)/(hi-lo||1)*(H-2*pad);
+  const bw = Math.max(2, (W-2*pad)/n*0.62);
+  BARS.forEach((b,i)=>{
+    const x = pad + (i+0.5)*(W-2*pad)/n;
+    const up = b.c>=b.o;
+    ctx.strokeStyle = ctx.fillStyle = up ? "#ff6b6b" : "#34d399";
+    ctx.beginPath(); ctx.moveTo(x, y(b.h)); ctx.lineTo(x, y(b.l)); ctx.stroke();
+    ctx.fillRect(x-bw/2, y(Math.max(b.o,b.c)), bw, Math.max(1, Math.abs(y(b.o)-y(b.c))));
+  });
+  const ox = pad + 0.7*(W-2*pad);
+  ctx.strokeStyle = "#fbbf24"; ctx.setLineDash([5,4]);
+  ctx.beginPath(); ctx.moveTo(ox,0); ctx.lineTo(ox,H); ctx.stroke(); ctx.setLineDash([]);
+  ctx.fillStyle = "#fbbf24"; ctx.font = "11px sans-serif"; ctx.fillText("样本外→", ox+4, 12);
+  const t0 = BARS[0].t, t1 = BARS[n-1].t;
+  FILLS.forEach(f=>{
+    const ts = Date.parse(f.iso||"")||0;
+    if (ts<t0||ts>t1) return;
+    const i = Math.round((ts-t0)/(t1-t0)*(n-1));
+    const x = pad + (i+0.5)*(W-2*pad)/n;
+    const b = BARS[i];
+    ctx.fillStyle = f.action.startsWith("open") ? (f.action.endsWith("long")?"#ff6b6b":"#34d399") : "#97a0b5";
+    ctx.beginPath();
+    if (f.action==="open_long"){ ctx.moveTo(x,y(b.l)+6); ctx.lineTo(x-5,y(b.l)+14); ctx.lineTo(x+5,y(b.l)+14); }
+    else if (f.action==="open_short"){ ctx.moveTo(x,y(b.h)-6); ctx.lineTo(x-5,y(b.h)-14); ctx.lineTo(x+5,y(b.h)-14); }
+    else { ctx.rect(x-4,y(b.c)-4,8,8); }
+    ctx.fill();
+  });
+}
+
+async function loadAll(){ await loadTraining(); await loadStrategy(); await loadKline(); }
+document.getElementById("sym").addEventListener("change", e=>{ CUR=e.target.value; loadAll(); });
+window.addEventListener("resize", draw);
+loadAll();
+setInterval(loadAll, 30000);
+</script>
+</body>
+</html>
