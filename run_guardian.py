@@ -24,16 +24,29 @@ log = logging.getLogger("guardian")
 
 
 def recover() -> None:
-    """启动自检：从磁盘恢复持仓/资金，丢弃过期条件单，报告恢复结果。"""
+    """启动对账固定顺序：①查CTP当日委托/成交/持仓 ②与本地pending/账户对账 ③最后才解除在途锁。"""
     from workflow import market_data as md
+    from workflow.guardian import _get_live, _load_pending, _save_pending
     from workflow.settings import UNIVERSE
 
     broker = make_broker()
+    live = _get_live()
+    if live is not None:
+        live.reconcile()  # ① ReqQryOrder/ReqQryTrade/ReqQryInvestorPosition
+        diffs = live.sync_to_local(broker)  # ② 柜台为准覆盖本地
+        if diffs:
+            log.warning("启动对账差异（已以柜台为准覆盖）：%s", "；".join(diffs))
+    now = datetime.now().isoformat(timespec="seconds")
+    pending = [o for o in _load_pending() if o.get("expires_at", "") > now and broker.position(o["code"]) is None]
+    _save_pending(pending)
+    from workflow import executor
+
+    executor.clear_inflight()  # ③ 对账完成后才解除在途锁
     prices = md.live_prices([v.code for v in UNIVERSE])
     equity = broker.equity(prices)
     log.info(
-        "风控守护启动（无状态恢复）：持仓 %d 笔，权益 %.0f 元，可用 %.0f 元",
-        len(broker.positions), equity, broker.cash,
+        "风控守护启动（对账完成）：持仓 %d 笔，条件单 %d 笔，权益 %.0f 元，可用 %.0f 元",
+        len(broker.positions), len(pending), equity, broker.cash,
     )
     for pos in broker.positions:
         log.info("恢复持仓：%s %s %d 手 开仓 %.2f 止损 %s 止盈 %s",

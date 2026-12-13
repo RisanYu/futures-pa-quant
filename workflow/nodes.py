@@ -62,9 +62,6 @@ CODES = {v.name: v.code for v in UNIVERSE}
 BY_CODE = {v.code: v for v in UNIVERSE}
 ALPHA_WORKER = ROOT / "workflow" / "alpha_worker.py"
 ORDER_TYPES = ("限价单", "突破单", "市价单")
-import os
-from pathlib import Path
-
 FACTOR_MIN_STRENGTH = float(os.environ.get("QUANT_FACTOR_MIN_STRENGTH", "0.3"))
 
 
@@ -97,14 +94,15 @@ def load_data(state: WorkflowState) -> dict:
     dates = [datetime.fromtimestamp(int(df["time"].iloc[-1])).strftime("%Y-%m-%d") for df in frames.values()]
     from . import integrity
 
-    ok, issues = integrity.gate()
+    level, issues = integrity.gate()
     return {
         "date": max(dates),
         "prices": {**closes, **live},
         "close_prices": closes,
         "price_source": f"实时行情({qsrc})" if live else "日线收盘价",
         "quote_source": qsrc,
-        "integrity_ok": ok,
+        "integrity_ok": level != integrity.LEVEL_STOP,
+        "integrity_level": level,
         "integrity_issues": issues,
     }
 
@@ -250,7 +248,8 @@ def make_pa_node(intraday: bool = False, max_symbols: int | None = None):
         for code in codes:
             if intraday:
                 try:
-                    frames[code] = md.cached_intraday(BY_CODE[code], INTRADAY_PERIOD)
+                    # 硬条件：仅收盘确认的K线进 PA/筛选；盘中形成中的bar只展示
+                    frames[code] = md.closed_intraday(BY_CODE[code], INTRADAY_PERIOD)
                 except Exception:  # noqa: BLE001
                     frames[code] = _read(code)
             else:

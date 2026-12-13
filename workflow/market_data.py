@@ -70,6 +70,17 @@ def update_all(data_dir, universe) -> dict[str, pd.DataFrame]:
     return frames
 
 
+def closed_intraday(variety, period: str = "15", now=None) -> pd.DataFrame:
+    """只返回已收盘确认的K线（硬条件）：盘中未走完的bar只供展示，不进分析/候选。"""
+    from . import contracts
+
+    now = now or datetime.now()
+    df = cached_intraday(variety, period)
+    tf = int(period)
+    mask = [contracts.is_bar_closed(variety.code, int(t), tf, now) for t in df["time"]]
+    return df[mask].reset_index(drop=True)
+
+
 def cached_intraday(variety, period: str = "15") -> pd.DataFrame:
     """盘中K线库优先：最后一根在 25 分钟内（或已收盘且是今天的）直接用库，否则联网并入库。"""
     from . import store

@@ -8,7 +8,7 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime, time as clock
+from datetime import datetime, time as clock, timedelta
 
 from . import store
 from .settings import INTRADAY_PERIOD, STATE_DIR
@@ -71,39 +71,110 @@ def check_intraday(code: str, now: datetime) -> list[str]:
     return issues
 
 
-def gate(now: datetime | None = None) -> tuple[bool, list[str]]:
-    """返回 (是否放行, 问题列表)。失败累加 consec，达阈值写当日停手。"""
+LEVEL_OK = "ok"
+LEVEL_CONTINUE = "degraded_continue"   # 缺历史K等可回补问题：补后继续
+LEVEL_STOP = "must_stop"               # 混拼/时间戳倒退/重复K/换月/封板/断流：禁止新开仓
+
+
+def series_quality(code: str, tf: str, now: datetime) -> tuple[list[str], list[str], bool]:
+    """返回 (必须停问题, 可继续问题, 是否存在近端缺根)。"""
+    from . import contracts, store
+
+    stop: list[str] = []
+    cont: list[str] = []
+    df = store.load_candles(code, tf)
+    if df is None or df.empty:
+        return [f"{code} {tf}: 无K线"], [], False
+    ts = df["time"].tolist()
+    if len(ts) != len(set(ts)):
+        stop.append(f"{code} {tf}: 重复K线")
+    if any(b <= a for a, b in zip(ts, ts[1:])):
+        stop.append(f"{code} {tf}: 时间戳倒退")
+    # 入库时拦截到的倒退/重复（存储层PK+排序会掩盖，故读入库异常记录）
+    try:
+        import json as _json
+
+        hist = _json.loads((STATE_DIR / "ingest_anomalies.json").read_text(encoding="utf-8"))
+        recent = [h for h in hist if h["code"] == code and h["tf"] == tf and (now - datetime.fromisoformat(h["ts"])).total_seconds() < 86400]
+        if recent:
+            stop.append(f"{code} {tf}: 入库时间戳倒退/重复 {len(recent)} 次")
+    except (OSError, ValueError):
+        pass
+    if len(store.series_sources(code, tf)) > 1:
+        stop.append(f"{code} {tf}: 异源/换月混拼")
+    tail = df.tail(13)
+    gap = False
+    tlist = tail["time"].tolist()
+    for a, b in zip(tlist, tlist[1:]):
+        da, db = datetime.fromtimestamp(a), datetime.fromtimestamp(b)
+        if tf.isdigit():
+            missing = (b - a) / 60 > int(tf) * 1.4 and contracts.in_session(code, da) and contracts.in_session(code, db)
+        else:
+            from .calendar import trade_dates
+
+            dates = trade_dates()
+            missing = any(dates and (da + timedelta(days=i)).strftime("%Y-%m-%d") in dates for i in range(1, (db.date() - da.date()).days))
+        if missing:
+            gap = True
+            cont.append(f"{code} {tf}: 缺根 {da:%m-%d %H:%M}→{db:%m-%d %H:%M}（回补后继续）")
+            break
+    if len(df) >= 2:
+        pc, po = float(df["close"].iloc[-2]), float(df["open"].iloc[-1])
+        if contracts.detect_rollover(code, pc, po):
+            stop.append(f"{code} {tf}: 疑似换月跳空")
+        hi, lo = float(df["high"].iloc[-1]), float(df["low"].iloc[-1])
+        if contracts.detect_limit(code, pc, hi, lo):
+            stop.append(f"{code} {tf}: 封板（禁止新开仓）")
+    return stop, cont, gap
+
+
+def gate(now: datetime | None = None) -> tuple[str, list[str]]:
+    """分级闸门：ok / degraded_continue(回补后继续) / must_stop(禁止新开仓)。"""
     now = now or datetime.now()
     day = now.strftime("%Y%m%d")
     st = _read()
     if st.get("day") != day:
         st = {"consec": 0, "day": day, "issues": []}
-    if is_day_halted(now):
-        return False, [is_day_halted(now)]
+    halted = is_day_halted(now)
+    if halted:
+        return LEVEL_STOP, [halted]
     if not _in_session(now.time()):
-        return True, []
-    from . import market_data as md
+        return LEVEL_OK, []
+    from . import market_data as md, sources, store
     from .settings import UNIVERSE
 
-    issues = []
+    stop: list[str] = []
+    cont: list[str] = []
     qa = md.quote_age_seconds()
     if qa is not None and qa > 90:
-        issues.append(f"实时报价断流 {qa:.0f}s（>90s），降级缓存不可用于开仓")
+        stop.append(f"实时报价断流 {qa:.0f}s（>90s）")
     for v in UNIVERSE:
-        issues += check_intraday(v.code, now)
         for tf in ("15", "D1"):
-            srcs = store.series_sources(v.code, tf)
-            if len(srcs) > 1:
-                issues.append(f"{v.code} {tf}: 异源混拼 {srcs}，形态不可信")
-    if issues:
+            s, c, gap = series_quality(v.code, tf, now)
+            stop += s
+            if gap and tf == "15":
+                try:
+                    df, src = sources.fetch_intraday_chain(v, tf)
+                    store.upsert_candles(v.code, tf, df, src=src)
+                    s2, c2, gap2 = series_quality(v.code, tf, now)
+                    if not gap2:
+                        cont += [x for x in c if "缺根" in x]
+                        stop += s2
+                        continue
+                except Exception:  # noqa: BLE001
+                    pass
+                stop += [x for x in c if "缺根" in x]  # 补不上→必须停
+            else:
+                cont += c
+    if stop:
         st["consec"] = int(st.get("consec", 0)) + 1
-        st["issues"] = issues[:10]
+        st["issues"] = stop[:10]
         if st["consec"] >= CONSEC_DAY_HALT:
-            reason = f"数据完整性连续 {st['consec']} 轮失败，当日停手：{'；'.join(issues[:3])}"
+            reason = f"数据完整性连续 {st['consec']} 轮必须停：{'；'.join(stop[:3])}"
             day_halt_path(day).write_text(json.dumps({"reason": reason, "ts": now.isoformat(timespec="seconds")}, ensure_ascii=False), encoding="utf-8")
         _write(st)
-        return False, issues
+        return LEVEL_STOP, stop
     st["consec"] = 0
-    st["issues"] = []
+    st["issues"] = cont[:10]
     _write(st)
-    return True, []
+    return (LEVEL_CONTINUE if cont else LEVEL_OK), cont

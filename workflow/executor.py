@@ -95,6 +95,18 @@ def execute_with_protection(backend: Backend, intent: OrderIntent, params: ExecP
             _INFLIGHT.pop(intent.symbol, None)
 
 
+def clear_inflight() -> None:
+    """启动对账完成后才允许调用：解除在途锁（顺序见 guardian.recover）。"""
+    with _INFLIGHT_LOCK:
+        _INFLIGHT.clear()
+
+
+def _tolerance_ticks(intent: OrderIntent) -> int:
+    from .settings import SLIPPAGE_TICKS_BY_CODE, MAX_SLIPPAGE_TICKS
+
+    return int(SLIPPAGE_TICKS_BY_CODE.get(intent.symbol, MAX_SLIPPAGE_TICKS))
+
+
 def _execute_locked(backend: Backend, intent: OrderIntent, params: ExecParams, clock: Clock) -> ExecResult:
     result = ExecResult(status="abandoned")
 
@@ -110,8 +122,9 @@ def _execute_locked(backend: Backend, intent: OrderIntent, params: ExecParams, c
         return result
 
     tick = _tick_of(intent)
+    tol = _tolerance_ticks(intent)
     sign = 1 if intent.direction == "long" else -1
-    limit = price + sign * params.tolerance_ticks * tick
+    limit = price + sign * tol * tick
     chase = 0
     retries = 0
 
@@ -188,11 +201,11 @@ def _execute_locked(backend: Backend, intent: OrderIntent, params: ExecParams, c
             result.status = "halted"
             result.error = "行情中断"
             return result
-        beyond = sign * (current - limit) > params.tolerance_ticks * tick
+        beyond = sign * (current - limit) > tol * tick
         if beyond and chase < params.max_chase:
             backend.cancel(orderid)
             chase += 1
-            limit = current + sign * params.tolerance_ticks * tick
+            limit = current + sign * tol * tick
             result.actions.append(f"cancel_requote {chase}@{limit}")
             continue
         backend.cancel(orderid)

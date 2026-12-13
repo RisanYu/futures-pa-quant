@@ -79,9 +79,29 @@ def init_db() -> None:
 
 
 def upsert_candles(code: str, tf: str, df: pd.DataFrame, src: str = "sina") -> int:
-    """df 列：time/open/high/low/close/tick_volume，与 market_data 一致。src 标记来源防异源混拼。"""
+    """df 列：time/open/high/low/close/tick_volume，与 market_data 一致。src 标记来源防异源混拼。
+
+    入库时拦截时间戳倒退/重复（新ts<=已有max ts），记入 ingest_anomalies 供闸门分级判必须停。
+    """
     if df is None or df.empty:
         return 0
+    with db() as conn:
+        row = conn.execute("SELECT MAX(ts) AS m FROM candles WHERE code=? AND tf=?", (code, tf)).fetchone()
+        max_ts = int(row["m"]) if row and row["m"] is not None else None
+    anomalies = []
+    if max_ts is not None:
+        anomalies = [int(t) for t in df["time"] if int(t) <= max_ts]
+    if anomalies:
+        import json as _json
+        from datetime import datetime as _dt
+
+        p = STATE_DIR / "ingest_anomalies.json"
+        try:
+            hist = _json.loads(p.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            hist = []
+        hist.append({"ts": _dt.now().isoformat(timespec="seconds"), "code": code, "tf": tf, "bad": anomalies[:5]})
+        p.write_text(_json.dumps(hist[-50:], ensure_ascii=False), encoding="utf-8")
     rows = [
         (code, tf, int(r.time), float(r.open), float(r.high), float(r.low), float(r.close), float(r.tick_volume), src)
         for r in df.itertuples()

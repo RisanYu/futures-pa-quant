@@ -190,6 +190,9 @@ class LiveBackend:
         from vnpy.trader.constant import Direction, Exchange, Offset, OrderType
         from vnpy.trader.object import OrderRequest
 
+        env = str(self.setting.get("柜台环境", ""))
+        if env in ("实盘", "live") and not self.setting.get("程序化已报备"):
+            raise RuntimeError("实盘下单被拒：须先完成期货公司程序化交易报备（setting.程序化已报备=true）；请先用 SimNow 仿真")
         instrument = self.contracts.get(intent.symbol)
         if not instrument:
             raise RuntimeError(f"未配置 {intent.symbol} 的实盘合约映射，拒绝下单")
