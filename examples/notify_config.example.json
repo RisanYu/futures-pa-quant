@@ -1,0 +1,7 @@
+{
+  "_说明": "复制为 state/notify_config.json。可选 webhook（如企业微信/自建中继）；不配则 QQ 适配器直接消费发件箱。",
+  "enabled": false,
+  "webhook_url": "",
+  "events": ["analysis", "daily", "risk", "alert", "blackbox", "weekly"],
+  "timeout_seconds": 5
+}

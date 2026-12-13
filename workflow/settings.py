@@ -1,0 +1,102 @@
+from __future__ import annotations
+
+import os
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+# 大件（仓库/数据/检查点）目录：环境变量 QUANT_STORAGE 覆盖，默认 F:/量化交易，不存在回退项目根
+STORAGE = Path(os.environ.get("QUANT_STORAGE", "F:/量化交易"))
+if not STORAGE.exists():
+    STORAGE = ROOT
+REPOS = STORAGE / "repos"
+SR_REPO = REPOS / "Detect_support_and_resistance_levels"
+ALPHA_REPO = REPOS / "AlphaMaster"
+PA_REPO = REPOS / "PA_Agent"
+
+DATA_DIR = STORAGE / "data" / "parquet"
+STATE_DIR = ROOT / "state"
+ALPHA_WORK_DIR = STORAGE / "alpha_work"
+PA_RECORDS_DIR = STATE_DIR / "pa_records"
+PAPER_ACCOUNT_PATH = STATE_DIR / "paper_account.json"
+
+# 子进程解释器：环境变量 QUANT_PYTHON 覆盖，默认当前解释器；各子进程用 -X utf8 避免 GBK 解码错误
+PYTHON = os.environ.get("QUANT_PYTHON", sys.executable)
+
+TIMEFRAME = "D1"
+
+INITIAL_CASH = 5000.0
+# 起始本金；每交易日开盘时滚动为上一交易日收盘权益（利润复利）
+PRINCIPAL = 5000.0
+# 绝对底线：固定值，不随亏损下移，也不随盈利上移
+PRINCIPAL_FLOOR = 4900.0
+# 当日风险预算 = 当日本金 × 该比例，且不得超过权益高出底线的部分
+DAILY_RISK_PCT = 0.08
+PRINCIPAL_PATH = STATE_DIR / "principal.json"
+# 全部持仓名义市值 ÷ 权益 的上限（阶段 A）
+MAX_NOTIONAL_LEVERAGE = 4.0
+# 永远保留的现金比例（占权益），新开仓不得动用，跌破则减仓恢复
+CASH_RESERVE_PCT = 0.20
+# 权益达到该值后永久切换到阶段 B：更低杠杆、更小风险预算、底线上移
+PHASE_B_EQUITY = 20000.0
+PHASE_B_LEVERAGE = 2.0
+PHASE_B_RISK_PCT = 0.02
+PHASE_B_FLOOR_PCT = 0.02
+# 手数硬上限，实际手数由风险预算、杠杆和保证金共同决定
+MAX_LOTS = 10
+MAX_MARGIN_PER_LOT = 5000.0
+# 止损距离按价格百分比计；期货带杠杆，止损必须收紧
+STOP_DISTANCE_PCT = 0.02
+# 最大滑点容忍跳数：超过即撤单重挂/放弃，防盘口深度不足吞噬本金
+MAX_SLIPPAGE_TICKS = 2
+# 实盘柜台→本地强制同步间隔秒数（一切以 CTP 柜台为准）
+CTP_SYNC_INTERVAL = 10
+# 单笔止损金额、单日亏损金额相对账户权益的上限
+PER_TRADE_LOSS_CAP_PCT = 0.15
+DAILY_LOSS_LIMIT_PCT = 0.10
+PA_ANALYSIS_BARS = 100
+PA_WORKERS = 4
+# 盘中运行：只分析少数品种，用 15 分钟 K 线，间隔可调
+INTRADAY_PA_SYMBOLS = 4
+INTRADAY_BARS = 60
+INTRADAY_PERIOD = "15"
+# rollout 路径数：盘中缩减省算力，夜间/收盘用全量深度推演
+ROLLOUT_PATHS_INTRADAY = 300
+ROLLOUT_PATHS_DAILY = 1000
+SESSION_INTERVAL_MIN = 10
+GUARDIAN_POLL_SECONDS = 3
+PENDING_TTL_MIN = 30
+PENDING_ORDERS_PATH = STATE_DIR / "pending_orders.json"
+ALPHA_TRAIN_STEPS = 150
+ALPHA_BATCH_SIZE = 64
+ALPHA_TRAIN_SYMBOLS = ("m", "ma", "ta")
+DEEPSEEK_MODEL = "deepseek-flash"
+
+
+@dataclass(frozen=True)
+class Variety:
+    code: str
+    name: str
+    sina: str
+    multiplier: float
+    # 保证金率和手续费为近似值，会随交易所和期货公司调整
+    margin_rate: float
+    fee_per_lot: float
+    price_tick: float
+
+
+UNIVERSE: tuple[Variety, ...] = (
+    Variety("c", "玉米", "C0", 10, 0.10, 1.2, 1),
+    Variety("cs", "淀粉", "CS0", 10, 0.09, 1.5, 1),
+    Variety("m", "豆粕", "M0", 10, 0.08, 1.5, 1),
+    Variety("rm", "菜粕", "RM0", 10, 0.08, 1.5, 1),
+    Variety("ma", "甲醇", "MA0", 10, 0.08, 3.2, 1),
+    Variety("ta", "PTA", "TA0", 5, 0.07, 3.0, 2),
+    Variety("fg", "玻璃", "FG0", 20, 0.09, 6.0, 1),
+    Variety("sa", "纯碱", "SA0", 20, 0.09, 3.5, 1),
+    Variety("ur", "尿素", "UR0", 20, 0.07, 5.0, 1),
+    Variety("v", "PVC", "V0", 5, 0.08, 1.0, 1),
+    Variety("rb", "螺纹钢", "RB0", 10, 0.08, 3.0, 1),
+    Variety("sr", "白糖", "SR0", 10, 0.07, 3.0, 1),
+)

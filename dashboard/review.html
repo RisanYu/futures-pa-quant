@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>决策复盘 · 期货模拟盘</title>
+<style>
+  :root { --ink:#e8ecf5; --muted:#97a0b5; --up:#ff6b6b; --down:#34d399; --warn:#fbbf24; --edge:rgba(255,255,255,0.12); }
+  * { box-sizing:border-box; }
+  body { margin:0; min-height:100vh; color:var(--ink); font-family:"Segoe UI","Microsoft YaHei","PingFang SC",sans-serif;
+    background:#0a0e1a; background-image:radial-gradient(900px 500px at 15% -10%, rgba(70,100,220,0.28), transparent 60%),
+      radial-gradient(800px 500px at 95% 0%, rgba(150,80,200,0.18), transparent 60%); background-attachment:fixed; }
+  main { max-width:1100px; margin:0 auto; padding:28px 20px 48px; }
+  .glass { background:rgba(255,255,255,0.07); border:1px solid var(--edge); backdrop-filter:blur(18px);
+    -webkit-backdrop-filter:blur(18px); border-radius:20px; box-shadow:0 18px 40px rgba(0,0,0,0.28); }
+  header { display:flex; align-items:center; justify-content:space-between; gap:16px; padding:18px 24px; margin-bottom:20px; }
+  h1 { font-size:20px; margin:0; font-weight:600; letter-spacing:0.5px; }
+  h2 { font-size:15px; margin:0 0 14px; font-weight:600; }
+  a { color:#8ab4ff; text-decoration:none; }
+  .sub { font-size:13px; color:var(--muted); margin-top:6px; line-height:1.6; }
+  .sel { background:rgba(255,255,255,0.08); color:var(--ink); border:1px solid var(--edge); border-radius:8px; padding:4px 8px; font-size:13px; }
+  .stats { display:grid; grid-template-columns:repeat(4,1fr); gap:14px; margin:16px 0; }
+  .stat { padding:16px 18px; }
+  .stat .k { font-size:13px; color:var(--muted); }
+  .stat .v { font-size:22px; font-weight:600; margin-top:6px; font-variant-numeric:tabular-nums; }
+  .stat .d { font-size:12px; color:var(--muted); margin-top:4px; }
+  .table-card { padding:22px 24px; overflow-x:auto; }
+  table { width:100%; border-collapse:collapse; font-size:13px; font-variant-numeric:tabular-nums; }
+  th { text-align:right; font-weight:400; color:var(--muted); padding:0 8px 10px; white-space:nowrap; }
+  th:first-child, td:first-child { text-align:left; padding-left:0; }
+  td { text-align:right; padding:10px 8px; border-top:1px solid rgba(255,255,255,0.07); white-space:nowrap; }
+  tr:hover td { background:rgba(255,255,255,0.04); }
+  .tag { display:inline-block; padding:1px 8px; border-radius:6px; font-size:12px; background:rgba(255,255,255,0.08); }
+  .good { color:var(--down); } .bad { color:var(--up); } .warn { color:var(--warn); } .muted { color:var(--muted); }
+  .empty { color:var(--muted); font-size:14px; padding:10px 0 4px; }
+  .reason { max-width:260px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--muted); font-size:12px; }
+  #heat { display:grid; grid-template-columns:repeat(auto-fill,minmax(120px,1fr)); gap:8px; }
+  .heatcell { border-radius:10px; padding:10px 12px; font-size:12px; border:1px solid var(--edge); }
+  .heatcell b { display:block; font-size:15px; margin-top:2px; }
+  @media (max-width:720px){ .stats{grid-template-columns:repeat(2,1fr);} }
+</style>
+</head>
+<body>
+<main>
+  <header class="glass">
+    <div>
+      <h1>决策复盘</h1>
+      <div class="sub">每笔决策对照真实后续 K 线：开仓盈亏、跳过是躲过还是错过、不下单后有没有大行情。<a href="/">← 返回实时监控</a></div>
+    </div>
+    <div>
+      <select id="days" class="sel">
+        <option value="7">近 7 天</option>
+        <option value="14" selected>近 14 天</option>
+        <option value="30">近 30 天</option>
+        <option value="90">近 90 天</option>
+      </select>
+    </div>
+  </header>
+
+  <section class="stats" id="stats"></section>
+
+  <section class="glass table-card" style="margin-bottom:16px">
+    <h2>AI 练习热力图 <span class="muted" style="font-weight:400;font-size:12px">（品种 × 星期胜率，来自夜间 AI 练习）</span></h2>
+    <div id="heat"><div class="empty">暂无数据，夜间 AI 练习启用后生成。</div></div>
+  </section>
+
+  <section class="glass table-card">
+    <h2>决策明细 <span class="muted" id="count" style="font-weight:400;font-size:12px"></span></h2>
+    <table>
+      <thead><tr>
+        <th>时间</th><th>品种</th><th>周期</th><th>PA 信号</th><th>信心</th><th>经理手数</th>
+        <th>后续最大涨/跌</th><th>MFE / MAE</th><th>假设盈亏</th><th>实际盈亏</th><th>路径建议</th><th>结论</th><th>理由</th>
+      </tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+    <div class="empty" id="empty" hidden>还没有决策记录。工作流每轮运行后自动入库。</div>
+  </section>
+</main>
+<script>
+const fmt = (v, d=1) => v == null ? "—" : (v>0?"+":"") + Number(v).toFixed(d);
+// 中国习惯红涨绿跌：盈利红、亏损绿
+const moneyCls = v => v == null ? "muted" : v > 0 ? "bad" : v < 0 ? "good" : "muted";
+const verdictCls = v => ({
+  "盈利":"bad", "亏损":"good", "躲过亏损":"good", "错过盈利":"bad",
+  "后续平静":"good", "后续有大行情":"warn", "持仓中":"muted", "跳过持平":"muted", "未执行":"muted"
+}[v] || "muted");
+
+function card(k, v, d) {
+  return `<div class="glass stat"><div class="k">${k}</div><div class="v">${v}</div><div class="d">${d||""}</div></div>`;
+}
+
+async function load() {
+  const days = document.getElementById("days").value;
+  const r = await fetch("/api/review?days=" + days);
+  const data = await r.json();
+  const s = data.summary;
+  document.getElementById("stats").innerHTML =
+    card("实际开仓", s["实际开仓"], `胜率 ${s["开仓胜率"]==null?"—":s["开仓胜率"]+"%"} · 净盈亏 ${fmt(s["实际净盈亏"],0)} 元`) +
+    card("经理跳过候选", s["经理跳过"], `躲过亏损 ${s["躲过亏损"]} · 错过盈利 ${s["错过盈利"]}（合计 ${fmt(s["错过盈利合计"],0)} 元）`) +
+    card("PA 不下单", s["PA不下单"], `其中 ${s["不下单后大行情"]} 次后续出现 ≥2% 大行情`) +
+    card("路径规划命中率", s["rollout命中率"]==null?"—":s["rollout命中率"]+"%", `样本 ${s["rollout样本"]} · 等待后续K线 ${s["等待后续K线"]}`);
+  document.getElementById("count").textContent = `共 ${s["决策数"]} 条 · 评估窗口 ${data.horizon} 根K线`;
+  const rows = data.items.map(i => {
+    const sig = i.direction ? `${i.pa} ${i.direction==="long"?"多":"空"}` : i.pa;
+    const move = i.max_up_pct==null ? "—" : `<span class="bad">+${i.max_up_pct}%</span> / <span class="good">${i.max_down_pct}%</span>`;
+    const mm = i.mfe==null ? "—" : `${fmt(i.mfe,0)} / ${fmt(i.mae,0)}`;
+    const rec = i.rollout_rec ? `${i.rollout_rec}${i.rollout_hit==null?"":i.rollout_hit?" ✓":" ✗"}` : "—";
+    const reason = (i.manager_reason || i.pa_reason || "").replace(/"/g,"&quot;");
+    return `<tr>
+      <td>${(i.ts||"").replace("T"," ").slice(5,16)}</td>
+      <td>${i.name||i.code}</td><td class="muted">${i.tf==="15"?"15分":"日线"}</td>
+      <td>${sig}</td><td>${i.confidence??"—"}</td>
+      <td>${i.manager_lots==null?"—":i.manager_lots}</td>
+      <td>${move}</td><td>${mm}</td>
+      <td class="${moneyCls(i.hyp_pnl)}">${i.hyp_pnl==null?"—":fmt(i.hyp_pnl,0)+(i.hyp_kind?" "+i.hyp_kind:"")}</td>
+      <td class="${moneyCls(i.actual_pnl)}">${i.actual_pnl==null?(i.traded?"持仓中":"—"):fmt(i.actual_pnl,0)}</td>
+      <td class="muted">${rec}</td>
+      <td><span class="tag ${verdictCls(i.verdict)}">${i.verdict||i.status}</span></td>
+      <td class="reason" title="${reason}">${reason}</td>
+    </tr>`;
+  }).join("");
+  document.getElementById("rows").innerHTML = rows;
+  document.getElementById("empty").hidden = data.items.length > 0;
+  loadHeat();
+}
+
+async function loadHeat() {
+  try {
+    const r = await fetch("/api/heatmap");
+    if (!r.ok) return;
+    const data = await r.json();
+    const cells = (data.cells||[]).map(c => {
+      const wr = c.win_rate;
+      const bg = wr==null ? "rgba(255,255,255,0.05)" : wr>=55 ? "rgba(255,107,107,0.28)" : wr>=45 ? "rgba(251,191,36,0.20)" : "rgba(52,211,153,0.22)";
+      return `<div class="heatcell" style="background:${bg}">${c.name} · ${c.bucket}<b>${wr==null?"—":wr+"%"}</b><span class="muted">${c.n} 笔 · 均盈亏 ${fmt(c.avg_pnl,0)}</span></div>`;
+    }).join("");
+    if (cells) document.getElementById("heat").innerHTML = cells;
+  } catch(e) {}
+}
+
+document.getElementById("days").addEventListener("change", load);
+load();
+setInterval(load, 60000);
+</script>
+</body>
+</html>

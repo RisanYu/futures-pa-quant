@@ -1,0 +1,20 @@
+{
+  "_说明": "复制为 live_config.json。实盘/SimNow 才启用；contracts 为品种→真实合约代码映射，必填否则拒单。先完成开户与程序化报备。",
+  "environment": "simnow",
+  "allow_trading": false,
+  "max_lots": 2,
+  "sim": {"enabled": false},
+  "live": {"enabled": false},
+  "enabled": false,
+  "setting": {
+    "用户名": "你的investorid",
+    "密码": "你的password",
+    "经纪商代码": "9999",
+    "交易服务器": "180.168.146.187:10130",
+    "行情服务器": "180.168.146.187:10131",
+    "产品名称": "simnow_client_test",
+    "授权编码": "0000000000000000",
+    "柜台环境": "仿真"
+  },
+  "contracts": {"fg": "FG601", "ta": "TA601", "m": "m601"}
+}

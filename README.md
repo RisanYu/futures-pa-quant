@@ -1,2 +1,133 @@
-# futures-pa-quant
-LangGraph 国内期货全自动量化工作流：PA单图主决策+因子确认+统计rollout+多层风控+多源故障切换+熔断+无状态风控+QQ黑匣子。模拟盘默认，实盘需报备接CTP。含配置教程。
+# 期货 PA 智能体工作流（Futures PA Quant）
+
+基于 **LangGraph** 的国内期货全自动量化工作流：**价格行为（PA）单图主决策** + 因子/日线结构仅做确认 + 统计 rollout 期望值评估 + 多层风控 + 多源行情故障切换 + 熔断保护 + 无状态风控守护 + QQ 推送黑匣子。默认跑**模拟盘**，实盘需完成期货公司开户与程序化交易报备后接入 CTP。
+
+> ⚠️ 免责声明：本项目仅供学习与研究。期货交易带杠杆、风险极高；模拟盘结果不代表实盘收益。实盘前务必完成开户与程序化报备，并自负盈亏。本项目不构成任何投资建议。
+
+![架构与数据流](docs/architecture.svg)
+
+## 目录结构
+
+```
+├── run_workflow.py        单轮工作流（收盘日线 / --intraday 盘中）
+├── run_session.py         交易时段守护：每10分钟一轮 + 间隔调度
+├── run_guardian.py        独立无状态风控守护（止损止盈/条件单/柜台同步）
+├── run_data_sync.py       行情采集：回填+盘中增量+心跳+交叉校验
+├── run_health_monitor.py  健康监控：进程/权益骤降/断流/熔断 → QQ 告警
+├── watchdog.py            看门狗：缺什么起什么（配合计划任务）
+├── nightly_mine.py        夜间因子挖掘（AlphaMaster 续训，到点必停）
+├── nightly_practice.py    夜间 AI 练习（历史窗口离线重做决策+打分）
+├── validate_factors.py    因子双门槛回测（全样本+样本外）
+├── weekly_report.py       周度资金曲线/回撤/滑点/延迟报告
+├── qq_bot_adapter.py      QQ 官方机器人推送适配器
+├── workflow/              核心：nodes/risk/broker/rollout/breaker/integrity/sources/store/…
+├── dashboard/             监控网页（实时浮盈/K线/操作）+ 复盘/热力图
+├── tests/                 执行层故障保护测试
+└── examples/              配置示例（.env / QQ / notify / live）
+```
+
+## 1. 环境准备
+
+- **Python 3.13**（vnpy_ctp 仅提供 cp313 wheel；纯模拟盘可不装 vnpy）。
+- 创建虚拟环境并安装依赖：
+
+```bash
+py -3.13 -m venv .venv
+.venv\Scripts\activate            # Windows
+pip install -r requirements.txt   # 国内慢可加 -i https://mirrors.aliyun.com/pypi/simple/
+# 实盘/ SimNow 才需要：
+pip install -r requirements-live.txt
+```
+
+- 克隆三个上游策略仓库（本仓库不包含它们）：
+
+```bash
+git clone https://github.com/rosemarycox5334-debug/PA_Agent
+git clone https://github.com/rosemarycox5334-debug/AlphaMaster
+git clone https://github.com/rosemarycox5334-debug/Detect_support_and_resistance_levels
+```
+
+- 修改 `workflow/settings.py`：`REPOS` 指向上面三个仓库目录；`STORAGE`（数据/检查点大件目录）与 `DATA_DIR` 按需改；`PYTHON` 默认取当前解释器，也可用环境变量 `QUANT_PYTHON` 覆盖。
+
+## 2. 配置 DeepSeek API（必需）
+
+1. 打开 https://platform.deepseek.com 注册并充值。
+2. 「API Keys」→ 创建密钥，复制 `sk-...`。
+3. 复制 `examples/.env.example` 为项目根目录 `.env`，填入：
+
+```ini
+DEEPSEEK_API_KEY=sk-你的密钥
+DEEPSEEK_BASE_URL=https://api.deepseek.com
+```
+
+模型默认 `deepseek-flash`（`settings.DEEPSEEK_MODEL`）。**密钥只放 `.env`，不要提交到 git**（`.gitignore` 已排除）。
+
+## 3. 配置 QQ 机器人推送（可选但推荐）
+
+1. https://q.qq.com 创建「QQ 机器人」，拿到 `AppID` 与 `AppSecret`。
+2. 复制 `examples/qq_bot_config.example.json` 为 `state/qq_bot_config.json`，填 `app_id`/`app_secret`。
+3. 获取你的 `openid`：先给机器人发一条私聊消息，适配器日志/回调里会带 `author.member_openid`/`user_openid`；或按官方文档用回调事件取。填到 `target.openid`。
+4. 私聊主动消息需 24h 内互动；**群主动消息需群主在群设置开启「机器人主动在群聊内发言」**，否则报 40034105。
+5. 启动：`python qq_bot_adapter.py --loop`（或 `--test` 发一条测试）。
+
+`state/notify_config.json`（可选 webhook）见 `examples/notify_config.example.json`；不配 webhook 时适配器直接消费发件箱 `state/notify_outbox.jsonl`。
+
+## 4. 风控参数（默认值，可按需改 settings.py）
+
+| 参数 | 默认 | 含义 |
+|---|---|---|
+| INITIAL_CASH / PRINCIPAL | 5000 | 初始/每日本金（复利滚动） |
+| PRINCIPAL_FLOOR | 4900 | 绝对保本线，固定不下移 |
+| CASH_RESERVE_PCT | 20% | 永远保留的现金储备 |
+| STOP_DISTANCE_PCT | 2% | 止损距离上限 |
+| MAX_NOTIONAL_LEVERAGE | 4x | 阶段A名义杠杆上限 |
+| PHASE_B_EQUITY / LEVERAGE / RISK | 20000 / 2x / 2% | 权益达标永久切阶段B |
+| MAX_SLIPPAGE_TICKS | 2 | 最大滑点容忍跳数 |
+| SESSION_INTERVAL_MIN | 10 | 盘中 LLM 轮询间隔 |
+| GUARDIAN_POLL_SECONDS | 3 | 本地风控轮询间隔 |
+
+## 5. 运行
+
+```bash
+python run_workflow.py                 # 收盘日线单轮
+python run_workflow.py --intraday --pa-max 4   # 盘中单轮
+python run_session.py                  # 交易时段常驻（自动按日历开休市）
+python run_guardian.py                 # 独立风控守护（建议常驻）
+python run_data_sync.py                # 行情采集常驻
+python run_health_monitor.py           # 健康监控常驻
+python watchdog.py                     # 看门狗自检拉起（配合计划任务每10分钟）
+python nightly_mine.py                 # 夜间因子挖掘
+python nightly_practice.py             # 夜间 AI 练习（限量场景控 token）
+python weekly_report.py                # 周度报告
+```
+
+Windows 无人值守：用「任务计划程序」每 10 分钟调用 `watchdog.py`（操作=启动程序，参数=`-X utf8 watchdog.py`，起始于=项目目录），其余进程由看门狗拉起。参考 `docs/schtasks.md`。
+
+监控网页：`python dashboard/server.py` → http://127.0.0.1:3000 ；复盘 `/review`。公网：`--public --tls`（8443+令牌，证书用 `issue_cert.py` 自签或 Let's Encrypt）。
+
+## 6. 实盘 / SimNow（可选）
+
+1. 期货公司开户 + **程序化交易报备**（先报备后交易）。
+2. SimNow 仿真：https://www.simnow.com.cn 注册拿 broker/investor/password。
+3. 复制 `examples/live_config.example.json` 为 `live_config.json`，填 `setting`（用户名/密码/经纪商/交易/行情服务器）与 `contracts`（**品种→真实合约代码映射，如 fg→FG601，必填否则拒单**），`enabled=true`。
+4. 接通后自动启用：5s 定时对账、10s 柜台强制同步本地、在途报单锁、2跳滑点撤单重挂、无回执不补单。
+
+## 7. 数据源与可靠性
+
+- 主源新浪/akshare（免费、无需 key）；备源东财仅交叉校验不混拼；本地 SQLite 同源累积兜底；报价缓存兜底但受时延闸门限制。
+- 心跳连续3次短超时→主源 DOWN 冷却；完整性闸门（缺根/断流/异源混拼）→本轮 halt，连续3轮→当日停手。
+- DeepSeek 熔断：连续失败开路→PA/经理/练习返回 wait/halt，**绝不因 LLM 失败而清仓**。
+- 所有决策/成交/练习入库 `state/quant.db`，复盘页与热力图可审计。
+
+## 8. 测试
+
+```bash
+python tests/test_executor.py    # 执行层拒单/断连/滑点/在途锁/ghost-safe
+```
+
+## 常见问题
+
+- akshare 接口改名：`futures_zh_min_sina` / `calendar_trade_date_hist_sina` / `futures_display_main_sina`（本仓库已用新名）。
+- Windows 控制台 GBK 报错：统一加 `-X utf8`。
+- 东财 push2 限流：自动冷却300s，期间走同源兜底，勿反复重试。
+- 端口占用：dashboard 关闭了 allow_reuse_address，重复启动会提示而非双绑。

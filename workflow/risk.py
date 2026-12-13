@@ -1,0 +1,226 @@
+"""风控与账户工具，供工作流下单环节和本地实时循环共用。"""
+from __future__ import annotations
+
+import json
+import math
+
+from .broker import Instrument, PaperBroker
+from .settings import (
+    CASH_RESERVE_PCT,
+    DAILY_RISK_PCT,
+    INITIAL_CASH,
+    MAX_LOTS,
+    MAX_MARGIN_PER_LOT,
+    MAX_NOTIONAL_LEVERAGE,
+    PAPER_ACCOUNT_PATH,
+    PER_TRADE_LOSS_CAP_PCT,
+    PHASE_B_EQUITY,
+    PHASE_B_FLOOR_PCT,
+    PHASE_B_LEVERAGE,
+    PHASE_B_RISK_PCT,
+    PRINCIPAL,
+    PRINCIPAL_FLOOR,
+    PRINCIPAL_PATH,
+    STOP_DISTANCE_PCT,
+    UNIVERSE,
+)
+
+BY_CODE = {v.code: v for v in UNIVERSE}
+
+
+def _principal_state() -> dict:
+    try:
+        return json.loads(PRINCIPAL_PATH.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+
+def phase() -> str:
+    """A：起步阶段；B：权益曾达到 2 万后永久切换。"""
+    return _principal_state().get("phase", "A")
+
+
+def leverage_cap() -> float:
+    return PHASE_B_LEVERAGE if phase() == "B" else MAX_NOTIONAL_LEVERAGE
+
+
+def risk_pct() -> float:
+    return PHASE_B_RISK_PCT if phase() == "B" else DAILY_RISK_PCT
+
+
+def floor_equity() -> float:
+    """绝对底线：阶段 A 固定 4900；阶段 B 随本金高水位上移，但永不低于 4900。"""
+    if phase() == "B":
+        high_water = float(_principal_state().get("high_water", PRINCIPAL))
+        return max(PRINCIPAL_FLOOR, high_water * (1 - PHASE_B_FLOOR_PCT))
+    return PRINCIPAL_FLOOR
+
+
+def daily_principal() -> float:
+    """当日本金：上一交易日收盘权益，利润滚入本金。"""
+    try:
+        return float(_principal_state()["principal"])
+    except (KeyError, TypeError, ValueError):
+        return PRINCIPAL
+
+
+def risk_budget(equity: float) -> float:
+    """当日可用风险预算：既受底线约束，也受当日本金比例约束。"""
+    return max(0.0, min(equity - floor_equity(), daily_principal() * risk_pct()))
+
+
+def roll_principal(date: str, equity: float) -> dict:
+    """每个交易日第一次运行时，把当日本金设为上一交易日收盘权益，并更新高水位与阶段。"""
+    stored = _principal_state()
+    if stored.get("date") != date:
+        previous = float(stored.get("principal", PRINCIPAL))
+        high_water = max(float(stored.get("high_water", previous)), equity)
+        stored = {
+            "date": date,
+            "principal": round(equity, 2),
+            "previous": previous,
+            "high_water": round(high_water, 2),
+            "phase": "B" if high_water >= PHASE_B_EQUITY else stored.get("phase", "A"),
+        }
+        PRINCIPAL_PATH.write_text(json.dumps(stored, ensure_ascii=False, indent=2), encoding="utf-8")
+    return stored
+
+
+def notional_value(broker: PaperBroker, prices: dict, exclude: str | None = None) -> float:
+    total = 0.0
+    for pos in broker.positions:
+        if pos.symbol == exclude:
+            continue
+        price = prices.get(pos.symbol, pos.open_price)
+        total += price * broker.instruments[pos.symbol].multiplier * pos.volume
+    return total
+
+
+def open_risk(broker: PaperBroker, prices: dict, exclude: str | None = None) -> float:
+    """已有持仓按止损价计算的最大亏损。"""
+    total = 0.0
+    for pos in broker.positions:
+        if pos.symbol == exclude or pos.stop_loss is None:
+            continue
+        price = prices.get(pos.symbol, pos.open_price)
+        total += abs(price - pos.stop_loss) * broker.instruments[pos.symbol].multiplier * pos.volume
+    return total
+
+
+def position_limits(broker: PaperBroker, code: str, price: float, stop, equity: float, prices: dict | None = None) -> dict:
+    """按风险预算、总杠杆和可用资金算出最多能开几手。"""
+    prices = prices or {}
+    inst = broker.instruments[code]
+    stop_distance = abs(price - stop) if isinstance(stop, (int, float)) and stop else price * STOP_DISTANCE_PCT
+    per_lot_risk = stop_distance * inst.multiplier
+    per_lot_notional = price * inst.multiplier
+    per_lot_margin = price * inst.margin_rate * inst.multiplier + inst.fee_per_lot
+
+    risk_room = max(0.0, risk_budget(equity) - open_risk(broker, prices, exclude=code))
+    risk_lots = int(risk_room // per_lot_risk) if per_lot_risk > 0 else 0
+    leverage_room = max(0.0, equity * leverage_cap() - notional_value(broker, prices, exclude=code))
+    leverage_lots = int(leverage_room // per_lot_notional) if per_lot_notional > 0 else 0
+    # 20% 现金储备不可动用
+    margin_room = max(0.0, broker.cash - CASH_RESERVE_PCT * equity)
+    margin_lots = int(margin_room // per_lot_margin) if per_lot_margin > 0 else 0
+    max_lots = max(0, min(risk_lots, leverage_lots, margin_lots, MAX_LOTS))
+
+    reasons = []
+    if risk_lots <= 0:
+        reasons.append(f"风险预算不足：可亏额度 {risk_room:.0f} 元，一手止损需 {per_lot_risk:.0f} 元")
+    if leverage_lots <= 0:
+        reasons.append(f"总杠杆 {leverage_cap():g} 倍不足一手：一手名义 {per_lot_notional:.0f} 元，可用额度 {leverage_room:.0f} 元")
+    if margin_lots <= 0:
+        reasons.append(f"现金储备 {CASH_RESERVE_PCT:.0%} 不可动用：可用保证金额度 {margin_room:.0f} 元，一手需 {per_lot_margin:.0f} 元")
+    return {
+        "max_lots": max_lots,
+        "risk_lots": risk_lots,
+        "leverage_lots": leverage_lots,
+        "margin_lots": margin_lots,
+        "per_lot_risk": per_lot_risk,
+        "per_lot_notional": per_lot_notional,
+        "reason": "；".join(reasons),
+    }
+
+
+def enforce_caps(broker: PaperBroker, prices: dict) -> list[dict]:
+    """触及保本线清仓停手；超出总杠杆上限则减掉名义市值最大的持仓。"""
+    events = []
+    equity = broker.equity(prices)
+    if equity <= floor_equity():
+        for pos in list(broker.positions):
+            price = prices.get(pos.symbol, pos.open_price)
+            result = broker.order(pos.symbol, 0, price, reason="触及保本线，清仓停手")
+            events.append({"品种": BY_CODE[pos.symbol].name, "原因": "保本线清仓", "成交": result["fills"]})
+        return events
+    cap = equity * leverage_cap()
+    while broker.positions and notional_value(broker, prices) > cap:
+        pos = max(
+            broker.positions,
+            key=lambda p: prices.get(p.symbol, p.open_price) * broker.instruments[p.symbol].multiplier * p.volume,
+        )
+        price = prices.get(pos.symbol, pos.open_price)
+        result = broker.order(pos.symbol, 0, price, reason=f"超出总杠杆上限 {leverage_cap():g} 倍")
+        events.append({"品种": BY_CODE[pos.symbol].name, "原因": "超杠杆平仓", "成交": result["fills"]})
+    # 现金储备跌破 20%：减掉名义市值最大的持仓直到恢复
+    reserve = CASH_RESERVE_PCT * broker.equity(prices)
+    while broker.positions and broker.cash < reserve:
+        pos = max(
+            broker.positions,
+            key=lambda p: prices.get(p.symbol, p.open_price) * broker.instruments[p.symbol].multiplier * p.volume,
+        )
+        price = prices.get(pos.symbol, pos.open_price)
+        result = broker.order(pos.symbol, 0, price, reason=f"恢复 {CASH_RESERVE_PCT:.0%} 现金储备")
+        events.append({"品种": BY_CODE[pos.symbol].name, "原因": "恢复现金储备", "成交": result["fills"]})
+    return events
+
+
+def instruments() -> dict[str, Instrument]:
+    return {v.code: Instrument(v.multiplier, v.margin_rate, v.fee_per_lot, v.price_tick) for v in UNIVERSE}
+
+
+def make_broker() -> PaperBroker:
+    return PaperBroker(PAPER_ACCOUNT_PATH, instruments(), INITIAL_CASH, slippage_ticks=1, max_lots=MAX_LOTS)
+
+
+def signed_lots(broker: PaperBroker, code: str) -> int:
+    pos = broker.position(code)
+    if pos is None:
+        return 0
+    return pos.volume if pos.direction == "long" else -pos.volume
+
+
+def stop_and_target(code: str, sign: int, price: float, stop, target) -> tuple[float | None, float | None]:
+    """止损距离最多为价格的设定比例：没给或不合理时按该比例设定，过远的收紧。"""
+    variety = BY_CODE[code]
+    limit = price * STOP_DISTANCE_PCT
+    if isinstance(stop, (int, float)) and 0 < sign * (price - stop) <= limit:
+        stop = float(stop)
+    else:
+        stop = price - sign * limit
+        steps = 1 / variety.price_tick
+        # 按最小变动价位取整，宁可略紧
+        stop = (math.floor(stop * steps) if sign > 0 else math.ceil(stop * steps)) / steps
+    target = float(target) if isinstance(target, (int, float)) and sign * (target - price) > 0 else None
+    return round(stop, 4), target
+
+
+def rejection_reason(broker: PaperBroker, code: str, price: float, stop: float, equity: float, loss_limited: bool) -> str | None:
+    if loss_limited:
+        return "今日亏损已达上限，不再新增风险"
+    if broker.required_margin(code, price, 1) > MAX_MARGIN_PER_LOT:
+        return "每手保证金超过上限"
+    amount = abs(price - stop) * broker.instruments[code].multiplier
+    if amount > equity * PER_TRADE_LOSS_CAP_PCT:
+        return f"按止损价平仓将亏损约 {amount:.0f} 元，超过权益的 {PER_TRADE_LOSS_CAP_PCT:.0%}"
+    return None
+
+
+def action_label(target: int, current: int) -> str:
+    if target == 0:
+        return "平仓"
+    if current == 0:
+        return "开多" if target > 0 else "开空"
+    if target * current > 0:
+        return "加仓" if abs(target) > abs(current) else "减仓"
+    return "反手"

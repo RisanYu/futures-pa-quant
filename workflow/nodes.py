@@ -1,0 +1,734 @@
+"""LangGraph 工作流的各个节点。"""
+from __future__ import annotations
+
+import json
+import subprocess
+from datetime import datetime, timedelta
+from typing import TypedDict
+
+import pandas as pd
+
+from . import market_data as md, memory, notify, pa_bridge, store
+from .rollout import RolloutParams, rollout_symbol
+from .broker import account_lock
+from .llm import build_llm
+from .risk import (
+    action_label as _action_label,
+    daily_principal,
+    enforce_caps,
+    floor_equity,
+    leverage_cap,
+    make_broker as _broker,
+    notional_value,
+    phase,
+    position_limits,
+    rejection_reason as _rejection_reason,
+    risk_budget,
+    roll_principal,
+    signed_lots as _signed_lots,
+    stop_and_target as _stop_and_target,
+)
+from .settings import (
+    ALPHA_BATCH_SIZE,
+    ALPHA_REPO,
+    ALPHA_TRAIN_STEPS,
+    ALPHA_TRAIN_SYMBOLS,
+    ALPHA_WORK_DIR,
+    CASH_RESERVE_PCT,
+    DATA_DIR,
+    DAILY_LOSS_LIMIT_PCT,
+    INITIAL_CASH,
+    INTRADAY_BARS,
+    INTRADAY_PA_SYMBOLS,
+    INTRADAY_PERIOD,
+    MAX_LOTS,
+    MAX_NOTIONAL_LEVERAGE,
+    PAPER_ACCOUNT_PATH,
+    PENDING_ORDERS_PATH,
+    PENDING_TTL_MIN,
+    PYTHON,
+    ROLLOUT_PATHS_DAILY,
+    ROLLOUT_PATHS_INTRADAY,
+    ROOT,
+    SR_REPO,
+    STATE_DIR,
+    STOP_DISTANCE_PCT,
+    TIMEFRAME,
+    UNIVERSE,
+)
+
+NAMES = {v.code: v.name for v in UNIVERSE}
+CODES = {v.name: v.code for v in UNIVERSE}
+BY_CODE = {v.code: v for v in UNIVERSE}
+ALPHA_WORKER = ROOT / "workflow" / "alpha_worker.py"
+ORDER_TYPES = ("限价单", "突破单", "市价单")
+FACTOR_MIN_STRENGTH = 0.3
+
+
+class WorkflowState(TypedDict, total=False):
+    date: str
+    prices: dict[str, float]
+    close_prices: dict[str, float]
+    price_source: str
+    pa_mode: str
+    levels: dict
+    signals: dict
+    pa_decisions: dict
+    long_candidates: list
+    short_candidates: list
+    plan: dict
+    orders: list
+    account: dict
+
+
+def _read(code: str) -> pd.DataFrame:
+    return pd.read_parquet(md.parquet_path(DATA_DIR, BY_CODE[code]))
+
+
+def load_data(state: WorkflowState) -> dict:
+    frames = md.update_all(DATA_DIR, UNIVERSE)
+    closes = {code: float(df["close"].iloc[-1]) for code, df in frames.items()}
+    from . import sources
+
+    live, qsrc = sources.fetch_quotes_chain(list(NAMES))
+    dates = [datetime.fromtimestamp(int(df["time"].iloc[-1])).strftime("%Y-%m-%d") for df in frames.values()]
+    from . import integrity
+
+    ok, issues = integrity.gate()
+    return {
+        "date": max(dates),
+        "prices": {**closes, **live},
+        "close_prices": closes,
+        "price_source": f"实时行情({qsrc})" if live else "日线收盘价",
+        "quote_source": qsrc,
+        "integrity_ok": ok,
+        "integrity_issues": issues,
+    }
+
+
+def sr_scan(state: WorkflowState) -> dict:
+    import sys
+
+    if str(SR_REPO) not in sys.path:
+        sys.path.insert(0, str(SR_REPO))
+    from src.local_data_loader import load_kline
+    from src.sr_engine import SREngine
+
+    engine = SREngine(n_zones=6)
+    levels: dict = {}
+    for code in NAMES:
+        try:
+            zones, info = engine.detect(load_kline(str(DATA_DIR), code, TIMEFRAME), code)
+        except Exception as exc:  # noqa: BLE001
+            levels[code] = {"error": f"{type(exc).__name__}: {exc}"}
+            continue
+
+        def compact(zone: dict) -> dict:
+            return {
+                "price": zone["center"],
+                "distance_pct": zone["distance_pct"],
+                "p_effective": zone["p_effective"],
+                "bucket": zone["bucket"],
+            }
+
+        supports = sorted((z for z in zones if z["zone_type"] == "support"), key=lambda z: -z["center"])
+        resistances = sorted((z for z in zones if z["zone_type"] == "resistance"), key=lambda z: z["center"])
+        levels[code] = {
+            "atr_pct": info.get("atr_pct"),
+            "supports": [compact(z) for z in supports[:2]],
+            "resistances": [compact(z) for z in resistances[:2]],
+        }
+    return {"levels": levels}
+
+
+def _valid_strategy(path) -> bool:
+    if not path.exists():
+        return False
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return False
+    return bool(data.get("formula")) and float(data.get("best_score") or 0) > 0
+
+
+def _run_alpha(args: list[str]) -> dict:
+    process = subprocess.run(
+        [PYTHON, "-X", "utf8", str(ALPHA_WORKER), "--repo", str(ALPHA_REPO), *args],
+        cwd=ALPHA_WORK_DIR,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=3600,
+    )
+    for line in reversed(process.stdout.splitlines()):
+        if line.startswith("__RESULT__"):
+            return json.loads(line[len("__RESULT__"):])
+    raise RuntimeError(f"AlphaMaster 子进程失败（退出码 {process.returncode}）: {process.stderr[-300:]}")
+
+
+def make_alpha_node(train_steps: int | None):
+    def alpha_signal(state: WorkflowState) -> dict:
+        ALPHA_WORK_DIR.mkdir(parents=True, exist_ok=True)
+        signals: dict = {}
+        for code in NAMES:
+            strategy = ALPHA_WORK_DIR / "strategies" / f"best_{code}.json"
+            data_file = str(md.parquet_path(DATA_DIR, BY_CODE[code]))
+            try:
+                should_train = train_steps is not None or (
+                    not _valid_strategy(strategy) and code in ALPHA_TRAIN_SYMBOLS
+                )
+                if should_train:
+                    args = ["train", "--data-file", data_file, "--steps", str(train_steps or ALPHA_TRAIN_STEPS), "--batch", str(ALPHA_BATCH_SIZE)]
+                    _run_alpha(args + (["--from-scratch"] if train_steps is not None else []))
+                if not _valid_strategy(strategy):
+                    signals[code] = {"state": "no_model"}
+                    continue
+                metrics_path = ALPHA_WORK_DIR / f"metrics_{code}.json"
+                try:
+                    metrics = json.loads(metrics_path.read_text(encoding="utf-8"))
+                except (OSError, json.JSONDecodeError):
+                    metrics = None
+                if metrics is None:
+                    signals[code] = {"state": "unvalidated", "message": "尚未回测检验"}
+                    continue
+                if not metrics.get("passed"):
+                    signals[code] = {"state": "backtest_failed", **metrics}
+                    continue
+                info = json.loads(strategy.read_text(encoding="utf-8"))
+                result = _run_alpha(["signal", "--data-file", data_file, "--strategy", str(strategy)])
+                result["best_score"] = info.get("best_score")
+                result["decoded"] = info.get("formula_decoded")
+                signals[code] = result
+            except Exception as exc:  # noqa: BLE001
+                signals[code] = {"state": "error", "message": f"{type(exc).__name__}: {exc}"}
+        return {"signals": signals}
+
+    return alpha_signal
+
+
+def _intraday_codes(state: WorkflowState, cap: int) -> list[str]:
+    """盘中优先分析有持仓、当前额度开得起、以及因子信号最强的品种。"""
+    broker = _broker()
+    prices = state["prices"]
+    equity = broker.equity(prices)
+    picked = [pos.symbol for pos in broker.positions]
+    signals = state.get("signals", {})
+
+    def strength(code: str) -> float:
+        signal = signals.get(code, {})
+        return abs(float(signal.get("position") or 0)) if signal.get("state") == "ok" else 0.0
+
+    affordable = [
+        code
+        for code in NAMES
+        if position_limits(broker, code, prices[code], prices[code] * (1 - STOP_DISTANCE_PCT), equity, prices)["max_lots"] >= 1
+    ]
+    picked += [code for code in sorted(affordable, key=strength, reverse=True) if code not in picked]
+    picked += [code for code in sorted(NAMES, key=strength, reverse=True) if code not in picked]
+    try:
+        previous = json.loads((STATE_DIR / "last_run.json").read_text(encoding="utf-8"))
+        picked += [t["code"] for t in previous.get("plan", {}).get("targets", []) if t["code"] not in picked]
+    except (OSError, json.JSONDecodeError, KeyError, TypeError):
+        pass
+    return picked[:cap]
+
+
+def make_pa_node(intraday: bool = False, max_symbols: int | None = None):
+    def pa_analysis(state: WorkflowState) -> dict:
+        codes = _intraday_codes(state, max_symbols or INTRADAY_PA_SYMBOLS) if intraday else list(NAMES)
+        mode = f"盘中{INTRADAY_PERIOD}分钟" if intraday else "收盘日线"
+        if not state.get("integrity_ok", True):
+            reason = "数据完整性校验未过：" + "；".join(state.get("integrity_issues") or [])[:120]
+            return {
+                "pa_decisions": {c: pa_bridge._wait_decision(c, NAMES[c], reason).to_dict() for c in codes},
+                "pa_mode": mode,
+            }
+        frames = {}
+        for code in codes:
+            if intraday:
+                try:
+                    frames[code] = md.cached_intraday(BY_CODE[code], INTRADAY_PERIOD)
+                except Exception:  # noqa: BLE001
+                    frames[code] = _read(code)
+            else:
+                frames[code] = _read(code)
+        decisions = pa_bridge.analyze_many(
+            build_llm(),
+            frames,
+            {code: NAMES[code] for code in codes},
+            timeframe=f"{INTRADAY_PERIOD}m" if intraday else "1d",
+            bars_n=INTRADAY_BARS if intraday else None,
+            intraday=intraday,
+        )
+        return {
+            "pa_decisions": {code: decision.to_dict() for code, decision in decisions.items()},
+            "pa_mode": mode,
+        }
+
+    return pa_analysis
+
+
+def _daily_structure(code: str, price: float) -> dict:
+    """高周期（日线）结构：均线位置、20 日区间位置、趋势判定。"""
+    df = _read(code)
+    close = df["close"]
+    ma20 = float(close.rolling(20).mean().iloc[-1]) if len(close) >= 20 else None
+    ma60 = float(close.rolling(60).mean().iloc[-1]) if len(close) >= 60 else None
+    hi20 = float(df["high"].tail(20).max())
+    lo20 = float(df["low"].tail(20).min())
+    pos = round((price - lo20) / (hi20 - lo20) * 100, 1) if hi20 > lo20 else None
+    trend = "震荡"
+    if ma20 and ma60:
+        if price > ma20 > ma60:
+            trend = "多头排列"
+        elif price < ma20 < ma60:
+            trend = "空头排列"
+        elif price > ma20:
+            trend = "偏强"
+        else:
+            trend = "偏弱"
+    return {
+        "日线收盘": round(float(close.iloc[-1]), 2),
+        "MA20": round(ma20, 2) if ma20 else None,
+        "MA60": round(ma60, 2) if ma60 else None,
+        "20日区间位置%": pos,
+        "趋势": trend,
+    }
+
+
+def _factor_confirmation(signal: dict, direction: str) -> dict:
+    if signal.get("state") != "ok":
+        return {"状态": signal.get("state", "无模型"), "一致性": "无"}
+    factor_dir = signal.get("direction")
+    strength = float(signal.get("strength") or 0)
+    same = (factor_dir == "LONG" and direction == "long") or (factor_dir == "SHORT" and direction == "short")
+    if same and strength >= 0.3:
+        consistency = "同向"
+    elif factor_dir == "FLAT" or strength < 0.3:
+        consistency = "弱信号"
+    else:
+        consistency = "反向"
+    return {"方向": factor_dir, "强度": strength, "一致性": consistency}
+
+
+def _screen(state: WorkflowState, direction: str) -> list[dict]:
+    """候选只来自 PA 分析师；因子与日线结构只作为确认信息附在候选上。"""
+    prices = state["prices"]
+    levels = state.get("levels", {})
+    signals = state.get("signals", {})
+    decisions = state.get("pa_decisions", {})
+    broker = _broker()
+    equity = broker.equity(prices)
+    candidates = []
+    for code, name in NAMES.items():
+        decision = decisions.get(code, {})
+        signal = signals.get(code, {})
+        if decision.get("error"):
+            continue
+        if decision.get("direction") != direction or decision.get("order_type") not in ORDER_TYPES:
+            continue
+        # 时间戳校验：信号太旧（盘中>20分钟 / 日线>26小时）不作为候选，避免拥挤的过期信号驱动下单
+        age_min = None
+        if decision.get("analyzed_at"):
+            try:
+                age_min = (datetime.now() - datetime.fromisoformat(decision["analyzed_at"])).total_seconds() / 60
+            except ValueError:
+                age_min = None
+        max_age = 20 if "盘中" in (state.get("pa_mode") or "") else 60 * 26
+        if age_min is not None and age_min > max_age:
+            continue
+        limits = position_limits(broker, code, prices[code], prices[code] * (1 - STOP_DISTANCE_PCT), equity, prices)
+        sign = 1 if direction == "long" else -1
+        stop_px, tp_px = _stop_and_target(code, sign, prices[code], decision.get("stop_loss"), decision.get("take_profit"))
+        limit_px = decision.get("entry_price") if decision.get("order_type") in ("限价单", "突破单") else None
+        try:
+            paths = ROLLOUT_PATHS_INTRADAY if "盘中" in (state.get("pa_mode") or "") else ROLLOUT_PATHS_DAILY
+            plan = rollout_symbol(code, direction, prices[code], stop_px, tp_px, limit_px, RolloutParams(paths=paths))
+        except Exception as exc:  # noqa: BLE001
+            plan = {"error": f"{type(exc).__name__}: {exc}"}
+        candidates.append(
+            {
+                "品种": name,
+                "最新价": prices[code],
+                "依据": [
+                    label
+                    for label, hit in (
+                        ("价格行为分析师给出该方向的明确信号", decision.get("direction") == direction and decision.get("order_type") in ORDER_TYPES),
+                    )
+                    if hit
+                ],
+                "因子确认": _factor_confirmation(signal, direction),
+                "日线结构": _daily_structure(code, prices[code]),
+                "路径规划": {k: v for k, v in plan.items() if k != "参数"},
+                "分析师下单类型": decision.get("order_type"),
+                "信号时延分钟": round(age_min, 1) if age_min is not None else None,
+                "分析师交易信心": decision.get("trade_confidence"),
+                "分析师止损价": decision.get("stop_loss"),
+                "分析师止盈价": decision.get("take_profit"),
+                "分析师理由": decision.get("reasoning") if decision.get("order_type") in ORDER_TYPES else None,
+                "因子强度": signal.get("strength") if signal.get("state") == "ok" else None,
+                "支撑位": levels.get(code, {}).get("supports", []),
+                "阻力位": levels.get(code, {}).get("resistances", []),
+                "每手保证金": round(broker.required_margin(code, prices[code], 1)),
+                "合约乘数": BY_CODE[code].multiplier,
+                "风控可开手数": limits["max_lots"],
+                "风控说明": limits["reason"],
+                "来回摩擦成本": _friction_labels(broker.round_trip_cost(code, prices[code])),
+                "当前持仓手数": _signed_lots(broker, code),
+            }
+        )
+    return candidates
+
+
+def _friction_labels(cost: dict) -> dict:
+    return {"手续费": cost["fee"], "滑点": cost["slippage"], "合计": cost["amount"], "占价格%": cost["pct_of_price"]}
+
+
+def long_screen(state: WorkflowState) -> dict:
+    """做多工作流：筛出适合做多的品种。"""
+    return {"long_candidates": _screen(state, "long")}
+
+
+def short_screen(state: WorkflowState) -> dict:
+    """做空工作流：筛出适合做空的品种，规则与做多对称。"""
+    return {"short_candidates": _screen(state, "short")}
+
+
+_PORTFOLIO_SYSTEM = """你是期货模拟盘的交易经理。你会在收盘后收到两份候选清单：做多候选和做空候选。每个候选带有最新价、开仓依据、支撑位与阻力位、每手保证金，以及账户的当前持仓和资金。
+请决定收盘时每个品种的目标持仓手数：正数做多，负数做空。只列出需要持有持仓的品种，没有列出的品种会被平仓。
+
+必须遵守的规则：
+1. 所有品种的目标手数绝对值之和不得超过 {max_lots}。
+2. 只能从候选清单里选择开仓对象：做多候选用正数，做空候选用负数。做空与做多是同等的选择，依据充分时同样可以开仓。
+3. 开仓前核对价格位置：做多时上方不能太靠近强阻力位、下方要有支撑；做空时下方不能太靠近强支撑位、上方要有阻力。
+4. 候选只是提示，不是指令。依据互相矛盾、行情不清晰或风险过大时不要开仓，空仓是合理选择。
+5. 每个持仓都要给出止损价，止损距离不超过最新价的 {stop_pct}%。做多时止损价低于最新价、止盈价高于最新价；做空时止损价高于最新价、止盈价低于最新价。过远的止损会被自动收紧到 {stop_pct}%。
+6. 摩擦成本：每个候选都标有「来回摩擦成本」，即开仓和平仓的手续费加滑点。只有当预期的盈利空间（到止盈价或到阻力位、支撑位的距离）明显大于摩擦成本时才开仓；如果预期波动与摩擦成本相差不大，交易只会白白付出成本，不要开仓。
+7. 条件单：如果分析师建议限价或突破入场，而当前价并不适合立即成交，可以把这笔放进 pending 列表，由本地程序每几秒检查一次、价格触发时自动成交，不必等下一次分析。限价单：做多在价格跌到 entry_price 时成交，做空在涨到 entry_price 时成交；突破单方向相反。pending 的手数同样计入总手数上限，且该品种当前不能已有持仓。
+8. 手数受风控硬约束：每个候选标有「风控可开手数」，你给的手数不得超过它；为 0 时不要开仓，也不要挂条件单。账户标有保本线，权益触及保本线会清仓停手；全部持仓的名义市值不得超过权益乘杠杆上限。
+9. 止损距离受风险预算约束：一手风险 = 止损距离 × 合约乘数，候选里给出「合约乘数」，账户里给出「当日风险预算」。全部持仓的合计止损风险不得超过当日风险预算。预算很小时只能用很紧的止损，或者不开仓。
+10. 如果「Harness智能体的补充意见」非空，把它当作第二位分析师的意见一并权衡；与你的判断冲突时，说明取舍理由，不要盲从。
+11. 永远保留权益的 20% 作为现金储备，不得满仓。账户里给出「现金储备要求」，你提出的持仓占用保证金后剩余现金必须不低于该储备。
+12. 「交易记忆」记录了你近期平仓结果和各品种战绩。参考它：某品种近期连续亏损时要更谨慎或回避；同一开仓理由反复失败时要改变做法。但不要因为一两笔亏损就完全放弃有依据的机会。
+13. 决策结构：候选只来自价格行为分析师（PA）。每个候选附有「因子确认」和「日线结构」两项辅助信息——因子同向且日线同向时信心可以更强；因子反向、或日线趋势与开仓方向相反时，需要明显更强的理由才能开仓，逆势单应减半或放弃；但不要仅凭因子或均线信号开仓，也不要因为因子缺失就否定 PA 的明确信号。
+14. 每个候选附带「路径规划」：基于该品种历史走势采样模拟的结果，给出立即入场、限价入场、放弃三个动作的期望收益、胜率、止损概率和成交率。期望收益为负的动作不要选；「建议」是参考——建议限价就挂 condition 单，建议立即入场就放进 targets；若你有充分理由偏离建议，在 reason 里写明。
+
+只输出一个 JSON 对象，不要输出其他文字，格式如下：
+{{"targets":[{{"symbol":"品种名","lots":1,"stop_loss":1234.5,"take_profit":1300.0,"reason":"一句话说明"}}],"pending":[{{"symbol":"品种名","direction":"做多","lots":1,"order_type":"限价单","entry_price":1230.0,"stop_loss":1205.0,"take_profit":1290.0,"reason":"一句话说明"}}],"summary":"对整体决策的简要说明"}}"""
+
+
+def _parse_json(text: str) -> dict | None:
+    start, end = text.find("{"), text.rfind("}")
+    if start < 0 or end <= start:
+        return None
+    try:
+        return json.loads(text[start:end + 1])
+    except json.JSONDecodeError:
+        return None
+
+
+def portfolio(state: WorkflowState) -> dict:
+    broker = _broker()
+    prices = state["prices"]
+    groups = {"做多候选": state.get("long_candidates", []), "做空候选": state.get("short_candidates", [])}
+    allowed: dict[str, set[int]] = {}
+    for label, sign in (("做多候选", 1), ("做空候选", -1)):
+        for item in groups[label]:
+            allowed.setdefault(item["品种"], set()).add(sign)
+    positions = [
+        {
+            "品种": NAMES[pos.symbol],
+            "手数": _signed_lots(broker, pos.symbol),
+            "开仓价": pos.open_price,
+            "止损价": pos.stop_loss,
+            "止盈价": pos.take_profit,
+        }
+        for pos in broker.positions
+    ]
+    payload = {
+        "运行模式": state.get("pa_mode", "收盘日线"),
+        "价格来源": state.get("price_source", "日线收盘价"),
+        "Harness智能体的补充意见": notify.harness_opinion() or "（暂无）",
+        "交易记忆": memory.summary(),
+        "账户": {
+            "权益": round(broker.equity(prices), 2),
+            "可用资金": round(broker.cash, 2),
+            "总手数上限": MAX_LOTS,
+            "保本线": round(floor_equity(), 2),
+            "阶段": phase(),
+            "当日本金": daily_principal(),
+            "当日风险预算": round(risk_budget(broker.equity(prices)), 2),
+            "杠杆上限": leverage_cap(),
+            "现金储备要求": f"始终保留权益的 {CASH_RESERVE_PCT:.0%} 作为现金，不得用于开仓",
+            "可亏额度": round(broker.equity(prices) - floor_equity(), 2),
+            "名义市值上限": round(broker.equity(prices) * leverage_cap(), 2),
+            "当前名义市值": round(notional_value(broker, prices), 2),
+        },
+        "当前持仓": positions,
+        "不在候选中的持仓": [pos["品种"] for pos in positions if pos["品种"] not in allowed],
+        **groups,
+    }
+    messages = [
+        {
+            "role": "system",
+            "content": _PORTFOLIO_SYSTEM.format(max_lots=MAX_LOTS, stop_pct=round(STOP_DISTANCE_PCT * 100, 2)),
+        },
+        {"role": "user", "content": json.dumps(payload, ensure_ascii=False)},
+    ]
+    from .breaker import deepseek
+
+    def halt_plan(reason: str) -> dict:
+        return {
+            "plan": {
+                "targets": [], "pending": [], "summary": reason, "halt": True,
+                "usage": {"input_tokens": 0, "output_tokens": 0, "total_tokens": 0},
+            }
+        }
+
+    if not deepseek.allow():
+        return halt_plan("DeepSeek 熔断中，本轮不调整持仓，仅本地风控")
+    try:
+        reply = build_llm().invoke(messages)
+    except Exception as exc:  # noqa: BLE001
+        deepseek.failure(f"{type(exc).__name__}: {exc}")
+        return halt_plan(f"交易经理调用失败/超时（{type(exc).__name__}），本轮不调整持仓")
+    deepseek.success()
+    text = reply.content
+    usage = reply.usage_metadata or {}
+    parsed = _parse_json(text if isinstance(text, str) else str(text))
+    targets = []
+    pending = []
+    if parsed is None:
+        return halt_plan("交易经理的输出不是有效 JSON，本轮不调整持仓")
+    else:
+        summary = str(parsed.get("summary") or "")
+        for item in parsed.get("targets") or []:
+            if not isinstance(item, dict) or item.get("symbol") not in CODES:
+                continue
+            try:
+                lots = max(-MAX_LOTS, min(MAX_LOTS, int(item.get("lots", 0))))
+            except (TypeError, ValueError):
+                continue
+            # 方向必须与候选清单一致，避免把做多候选做成空单
+            if lots == 0 or (1 if lots > 0 else -1) not in allowed.get(item["symbol"], set()):
+                continue
+            targets.append(
+                {
+                    "code": CODES[item["symbol"]],
+                    "lots": lots,
+                    "stop_loss": item.get("stop_loss"),
+                    "take_profit": item.get("take_profit"),
+                    "reason": str(item.get("reason") or ""),
+                }
+            )
+        for item in parsed.get("pending") or []:
+            if not isinstance(item, dict) or item.get("symbol") not in CODES:
+                continue
+            sign = {"做多": 1, "做空": -1}.get(item.get("direction"), 0)
+            if sign == 0 or sign not in allowed.get(item["symbol"], set()):
+                continue
+            if item.get("order_type") not in ("限价单", "突破单"):
+                continue
+            try:
+                lots = max(1, min(MAX_LOTS, abs(int(item.get("lots", 1)))))
+                entry = float(item.get("entry_price"))
+            except (TypeError, ValueError):
+                continue
+            if entry <= 0:
+                continue
+            pending.append(
+                {
+                    "code": CODES[item["symbol"]],
+                    "direction": "long" if sign > 0 else "short",
+                    "lots": lots,
+                    "order_type": item["order_type"],
+                    "entry_price": entry,
+                    "stop_loss": item.get("stop_loss"),
+                    "take_profit": item.get("take_profit"),
+                    "reason": str(item.get("reason") or ""),
+                }
+            )
+    return {
+        "plan": {
+            "targets": targets,
+            "pending": pending,
+            "summary": summary,
+            "usage": {
+                "input_tokens": int(usage.get("input_tokens") or 0),
+                "output_tokens": int(usage.get("output_tokens") or 0),
+                "total_tokens": int(usage.get("total_tokens") or 0),
+            },
+        }
+    }
+
+
+def execute(state: WorkflowState) -> dict:
+    with account_lock(PAPER_ACCOUNT_PATH):
+        return _execute_locked(state)
+
+
+def _execute_locked(state: WorkflowState) -> dict:
+    broker = _broker()
+    fills_before = len(broker.fills)
+    # 有实时行情时按实时价成交；用上一根日线的收盘价成交会高估效果
+    from . import sources
+
+    live, _qsrc = sources.fetch_quotes_chain(list(NAMES))
+    prices = {**state["prices"], **live}
+    broker.begin_day(state["date"], prices)
+    roll_principal(datetime.now().strftime("%Y-%m-%d"), broker.equity(prices))
+
+    # 时间戳校验：经理熔断、或盘中实时报价断流超 90 秒时，只跑本地风控，不开新仓/不覆盖条件单
+    halt = bool(state.get("plan", {}).get("halt"))
+    intraday = "盘中" in (state.get("pa_mode") or "")
+    quote_age = md.quote_age_seconds()
+    if intraday and quote_age is not None and quote_age > 90:
+        halt = True
+    from . import integrity
+
+    if not state.get("integrity_ok", True):
+        halt = True
+    integrity_issues = state.get("integrity_issues") or []
+
+    stop_fills: list[dict] = []
+    for code in NAMES:
+        bars = [
+            {
+                "date": datetime.fromtimestamp(int(row.time)).strftime("%Y-%m-%d"),
+                "open": float(row.open),
+                "high": float(row.high),
+                "low": float(row.low),
+                "close": float(row.close),
+            }
+            for row in _read(code).tail(250).itertuples()
+        ]
+        stop_fills += broker.replay_stops(code, bars)
+
+    equity = broker.equity(prices)
+    for event in enforce_caps(broker, prices):
+        orders.append(
+            {
+                "品种": event["品种"],
+                "动作": event["原因"],
+                "目标手数": 0,
+                "状态": "ok",
+                "说明": "",
+                "成交": event["成交"],
+                "止损价": None,
+                "止盈价": None,
+                "原因": event["原因"],
+            }
+        )
+    equity = broker.equity(prices)
+    floor_hit = equity <= floor_equity()
+    loss_limited = broker.day_start_equity - equity >= INITIAL_CASH * DAILY_LOSS_LIMIT_PCT
+    wanted = {item["code"]: item for item in state.get("plan", {}).get("targets", [])}
+    orders: list[dict] = []
+
+    for code, name in NAMES.items():
+        if halt:
+            break
+        item = wanted.get(code)
+        target = item["lots"] if item else 0
+        current = _signed_lots(broker, code)
+        price = prices[code]
+        note = item["reason"] if item else ""
+        if target == 0:
+            stop = target_price = None
+        else:
+            stop, target_price = _stop_and_target(code, 1 if target > 0 else -1, price, item.get("stop_loss"), item.get("take_profit"))
+
+        if target == current:
+            if item and current != 0:
+                broker.order(code, target, price, stop, target_price, "更新止损止盈")
+            continue
+
+        if target != 0:
+            reason = _rejection_reason(broker, code, price, stop, equity, loss_limited)
+            if reason is None and floor_hit:
+                reason = "已触及保本线，停止开新仓"
+            if reason is None:
+                limits = position_limits(broker, code, price, stop, equity, prices)
+                if abs(target) > limits["max_lots"]:
+                    if limits["max_lots"] == 0:
+                        reason = limits["reason"] or "风控可开手数为 0"
+                    else:
+                        target = limits["max_lots"] * (1 if target > 0 else -1)
+            if reason:
+                orders.append({"品种": name, "动作": "拒绝", "目标手数": target, "原因": reason})
+                if current == 0:
+                    continue
+                target, stop, target_price = 0, None, None
+
+        result = broker.order(code, target, price, stop, target_price, note)
+        orders.append(
+            {
+                "品种": name,
+                "动作": _action_label(target, current),
+                "目标手数": target,
+                "状态": result["status"],
+                "说明": result["message"],
+                "成交": result["fills"],
+                "止损价": stop,
+                "止盈价": target_price,
+                "原因": note,
+            }
+        )
+
+    now = datetime.now()
+    if not halt:
+        pending = [
+            {
+                **item,
+                "created_at": now.isoformat(timespec="seconds"),
+                "expires_at": (now + timedelta(minutes=PENDING_TTL_MIN)).isoformat(timespec="seconds"),
+            }
+            for item in state.get("plan", {}).get("pending", [])
+        ]
+        PENDING_ORDERS_PATH.write_text(json.dumps(pending, ensure_ascii=False, indent=2), encoding="utf-8")
+    else:
+        try:
+            pending = json.loads(PENDING_ORDERS_PATH.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            pending = []
+
+    memory.ingest_fills(broker.fills[fills_before:], state.get("pa_decisions"), state.get("signals"))
+    for f in broker.fills[fills_before:]:
+        if (f.get("action") or "").startswith("open_"):
+            od = next((o for o in orders if o["品种"] == NAMES.get(f["symbol"])), {})
+            notify.emit("blackbox", notify.format_blackbox(f, od.get("止损价"), od.get("止盈价"), od.get("原因") or f.get("reason")))
+    try:
+        store.log_cycle(state)
+        store.sync_fills(broker.fills)
+    except Exception as exc:  # noqa: BLE001
+        print(f"[警告] 决策/成交入库失败：{exc}", flush=True)
+
+    account = {
+        "日期": state["date"],
+        "成交价来源": "实时行情" if live else "日线收盘价",
+        "条件单数量": len(pending),
+        "保本线": round(floor_equity(), 2),
+        "阶段": phase(),
+        "当日本金": daily_principal(),
+        "当日风险预算": round(risk_budget(broker.equity(prices)), 2),
+        "距保本线": round(broker.equity(prices) - floor_equity(), 2),
+        "名义市值": round(notional_value(broker, prices), 2),
+        "杠杆倍数": round(notional_value(broker, prices) / broker.equity(prices), 2) if broker.equity(prices) else None,
+        "权益": round(broker.equity(prices), 2),
+        "可用资金": round(broker.cash, 2),
+        "累计盈亏": round(broker.equity(prices) - broker.initial_cash, 2),
+        "摩擦成本": broker.friction_summary(),
+        "持仓": [
+            {
+                "品种": NAMES[pos.symbol],
+                "方向": "多" if pos.direction == "long" else "空",
+                "手数": pos.volume,
+                "开仓价": pos.open_price,
+                "止损价": pos.stop_loss,
+                "止盈价": pos.take_profit,
+            }
+            for pos in broker.positions
+        ],
+        "止损止盈触发": stop_fills,
+    }
+    return {"orders": orders, "account": account}

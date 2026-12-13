@@ -1,0 +1,11 @@
+{
+  "_说明": "复制为 state/qq_bot_config.json。AppID/AppSecret 来自 https://q.qq.com 创建的QQ机器人；openid 通过给机器人发消息后的回调获取。",
+  "_获取方式": "群主动消息需群主开启『机器人主动在群聊内发言』；私聊主动消息需24h内互动。",
+  "enabled": true,
+  "app_id": "你的AppID",
+  "app_secret": "你的AppSecret",
+  "sandbox": false,
+  "target": {"type": "user", "openid": "你的openid"},
+  "poll_seconds": 30,
+  "max_per_run": 5
+}

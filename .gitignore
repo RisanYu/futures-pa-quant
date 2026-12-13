@@ -1,0 +1,14 @@
+# 密钥 / 个人数据 / 大件，绝不提交
+.env
+state/
+*.pem
+*.key
+__pycache__/
+*.pyc
+data/
+repos/
+alpha_work/
+*.parquet
+*.pt
+*.log
+.venv/
