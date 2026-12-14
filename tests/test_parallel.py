@@ -8,7 +8,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from workflow import parallel, risk
+from workflow import parallel, risk, store
 from workflow.settings import LIVE_FLOOR, LIVE_MAX_LOTS_PRE_PROOF
 
 RESULTS = []
@@ -40,7 +40,8 @@ def main():
     try:
         with mock.patch.object(parallel, "LIVE_ACCOUNT_PATH", tmp), \
              mock.patch.object(parallel, "live_config", return_value={"enabled": True, "environment": "simnow"}), \
-             mock.patch.object(parallel, "get_backend", return_value=Backend()):
+             mock.patch.object(parallel, "get_backend", return_value=Backend()), \
+             mock.patch.object(store, "sync_fills", return_value=0):
             parallel.clear_live_halt()
             state = {"prices": {"fg": 860.0}}
             orders = [{"品种": "玻璃", "目标手数": 3, "状态": "ok", "止损价": 843.0, "止盈价": 894.0, "原因": "t"}]

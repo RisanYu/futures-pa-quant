@@ -166,6 +166,9 @@ def position_limits(broker: PaperBroker, code: str, price: float, stop, equity: 
 
     per_lot_gap = per_lot_notional * limit_pct(code)
     max_lots = max(0, min(risk_lots, leverage_lots, margin_lots, MAX_LOTS))
+    # 风险墙优先于名义墙：单手续损≤权益×MIN_LOT_RISK_PCT 且保证金够时，至少允许1手（仅限1手）
+    if max_lots == 0 and per_lot_risk > 0 and margin_lots >= 1 and per_lot_risk <= equity * MIN_LOT_RISK_PCT:
+        max_lots = 1
 
     reasons = []
     if risk_lots <= 0:
