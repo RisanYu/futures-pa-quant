@@ -82,6 +82,10 @@ SESSION_INTERVAL_MIN = 10
 # 盘中快速触发：品种自上一轮价格急变超过该比例时，不等满10分钟即插队一轮
 FAST_TRIGGER_PCT = 0.008
 FAST_CHECK_SECONDS = 30
+# 夜盘体验档（仅模拟盘）：夜盘限价单反抽距离>0.3%且信心>=40且风控允许时，改市价1手成交，
+# 用于积累实时夜盘经验；实盘与并行实盘镜像不受此档影响。
+NIGHT_EXPERIENCE_MODE = True
+NIGHT_EXPERIENCE_MIN_CONF = 40
 GUARDIAN_POLL_SECONDS = 3
 PENDING_TTL_MIN = 30
 PENDING_ORDERS_PATH = STATE_DIR / "pending_orders.json"
