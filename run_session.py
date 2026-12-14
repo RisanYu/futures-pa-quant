@@ -102,6 +102,38 @@ def fast_trigger(snap: dict) -> str | None:
     return None
 
 
+def _had_action() -> bool:
+    try:
+        lr = json.loads((STATE_DIR / "last_run.json").read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return False
+    plan = lr.get("plan") or {}
+    return bool(plan.get("targets") or plan.get("pending") or lr.get("orders"))
+
+
+def governor(streak: int, snap: dict) -> tuple[str, int, float]:
+    """token 节流阀：空仓+无波动+连续无动作→跳过LLM；超日预算→停常规轮；连续无动作→拉长间隔+减品种。"""
+    from workflow import token_cost
+    from workflow.risk import make_broker
+    from workflow.settings import DAILY_TOKEN_BUDGET, UNIVERSE
+
+    broker = make_broker()
+    try:
+        pending = json.loads((STATE_DIR / "pending_orders.json").read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        pending = []
+    live = md_live_prices([v.code for v in UNIVERSE])
+    move = max((abs(p / snap[c] - 1) for c, p in live.items() if snap.get(c)), default=1.0)
+    over = token_cost.today_total() >= DAILY_TOKEN_BUDGET
+    if over and move < FAST_TRIGGER_PCT:
+        return "skip", 0, SESSION_INTERVAL_MIN
+    if not broker.positions and not pending and move < 0.004 and streak >= 2:
+        return "skip", 0, SESSION_INTERVAL_MIN
+    pa_max = 4 if streak < 3 else 2 if streak < 6 else 1
+    interval = SESSION_INTERVAL_MIN * (1 if streak < 3 else 2 if streak < 6 else 3)
+    return "run", pa_max, interval
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="交易时段内持续运行工作流，并实时检查止损止盈")
     parser.add_argument("--interval-min", type=float, default=SESSION_INTERVAL_MIN, help="两次工作流之间的间隔分钟数")
@@ -129,6 +161,9 @@ def main() -> None:
     last_run = 0.0
     last_check = 0.0
     snap: dict = {}
+    streak = 0
+    cur_interval = args.interval_min
+    budget_alerted = False
     while True:
         now = datetime.now()
         if not is_trading_day(now.date()):
@@ -140,10 +175,25 @@ def main() -> None:
             log.info("不在交易时段，约 %d 分钟后进入下一时段", wait // 60)
             time.sleep(min(wait, 300))
             continue
-        if time.monotonic() - last_run >= args.interval_min * 60:
-            run_workflow_once(args.pa_max, args.poll_seconds)
+        if time.monotonic() - last_run >= cur_interval * 60:
+            mode, pa_max, cur_interval = governor(streak, snap)
+            if mode == "skip":
+                from workflow import token_cost
+                from workflow.settings import DAILY_TOKEN_BUDGET
+
+                if not budget_alerted and token_cost.today_total() >= DAILY_TOKEN_BUDGET:
+                    budget_alerted = True
+                    from workflow import notify
+
+                    notify.emit("alert", f"【token节流】今日 token 已达预算 {DAILY_TOKEN_BUDGET:.0f} 元，停常规LLM轮，仅急变插队")
+                log.info("token节流：跳过本轮LLM（streak=%d，间隔%.0f分钟）", streak, cur_interval)
+                last_run = time.monotonic()
+                snap = cycle_snapshot()
+                continue
+            run_workflow_once(pa_max or args.pa_max, args.poll_seconds)
             last_run = time.monotonic()
             snap = cycle_snapshot()
+            streak = 0 if _had_action() else streak + 1
         else:
             if time.monotonic() - last_check >= FAST_CHECK_SECONDS:
                 last_check = time.monotonic()

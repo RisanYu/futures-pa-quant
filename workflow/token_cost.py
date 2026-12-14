@@ -60,6 +60,23 @@ def record_amount(amount: float, source: str = "backfill", now: datetime | None 
     return amount
 
 
+def today_total() -> float:
+    today = datetime.now().strftime("%Y-%m-%d")
+    total = 0.0
+    try:
+        with open(LOG, encoding="utf-8") as fh:
+            for line in fh:
+                try:
+                    r = json.loads(line)
+                except ValueError:
+                    continue
+                if r.get("ts", "")[:10] == today:
+                    total += r.get("cost", 0.0)
+    except OSError:
+        pass
+    return round(total, 2)
+
+
 def summary() -> dict:
     st = _read()
     return {"token_total": round(st.get("total", 0.0), 2), "token_cycles": st.get("cycles", 0)}
