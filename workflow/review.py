@@ -5,6 +5,7 @@
   - 经理跳过的候选：按 PA 计划假设执行，判断是躲过亏损还是错过盈利
   - PA 不下单：后续行情是否平静，有没有坐过大行情
 另对照 rollout 建议与真实结果，统计路径规划的命中率。
+真实成交独立于决策行配对（real_trades），保证与实时盈亏同源一致。
 """
 from __future__ import annotations
 
@@ -117,9 +118,8 @@ def evaluate(row: dict, cache: dict | None = None) -> dict:
     if opened:
         closed = next((f for f in fills if (f["action"] or "").startswith("close_") and f["time"] > opened["time"]), None)
         if closed:
-            out["actual_pnl"] = round(
-                closed["pnl"] - closed["fee"] - closed["slippage"] - opened["fee"] - opened["slippage"], 1
-            )
+            # 滑点已含在成交价(pnl)中，只再扣双边手续费
+            out["actual_pnl"] = round(closed["pnl"] - closed["fee"] - opened["fee"], 1)
         else:
             out["actual_pnl"] = None
 
@@ -159,6 +159,30 @@ def build_heatmap() -> dict:
     return {"cells": cells, "total": total}
 
 
+def real_trades() -> list[dict]:
+    """真实成交配对（开→平），独立于决策行，保证与实时盈亏一致。"""
+    fills = store.query("SELECT time,code,action,volume,price,pnl,fee,slippage,reason FROM fills ORDER BY time")
+    open_ctx: dict = {}
+    out = []
+    for f in fills:
+        code = f["code"]
+        act = f["action"] or ""
+        if act.startswith("open_"):
+            open_ctx[code] = f
+        elif act.startswith("close_") and code in open_ctx:
+            o = open_ctx.pop(code)
+            # 滑点已含在成交价(pnl)中，只再扣双边手续费，避免重复扣除
+            net = (f["pnl"] or 0) - (f["fee"] or 0) - (o["fee"] or 0)
+            out.append({
+                "code": code, "name": store.NAMES.get(code, code),
+                "open_time": o["time"], "close_time": f["time"],
+                "direction": "多" if act == "close_long" else "空",
+                "volume": f["volume"], "open_price": o["price"], "close_price": f["price"],
+                "pnl": round(net, 1), "reason": f["reason"] or "",
+            })
+    return out
+
+
 def build_review(days: int = 14, limit: int = 400) -> dict:
     cutoff = (datetime.now() - timedelta(days=days)).isoformat(timespec="seconds")
     rows = store.query("SELECT * FROM decisions WHERE ts>=? ORDER BY id DESC LIMIT ?", (cutoff, limit))
@@ -169,16 +193,18 @@ def build_review(days: int = 14, limit: int = 400) -> dict:
     skipped = [i for i in done if i["candidate"] and not i.get("traded") and i.get("hyp_pnl") is not None]
     noorder = [i for i in done if not i["candidate"] and not i.get("direction")]
     rollout = [i for i in done if i.get("rollout_hit") is not None]
-    wins = sum(1 for i in traded if i["actual_pnl"] > 0)
+    rt = real_trades()
+    wins = sum(1 for t in rt if t["pnl"] > 0)
     return {
         "days": days,
         "horizon": HORIZON,
+        "real_trades": rt,
         "summary": {
             "决策数": len(items),
             "等待后续K线": sum(1 for i in items if i["status"] == "等待后续K线"),
-            "实际开仓": len(traded),
-            "开仓胜率": round(wins / len(traded) * 100, 1) if traded else None,
-            "实际净盈亏": round(sum(i["actual_pnl"] for i in traded), 1) if traded else 0.0,
+            "实际开仓": len(rt),
+            "开仓胜率": round(wins / len(rt) * 100, 1) if rt else None,
+            "实际净盈亏": round(sum(t["pnl"] for t in rt), 1) if rt else 0.0,
             "经理跳过": len(skipped),
             "躲过亏损": sum(1 for i in skipped if i["hyp_pnl"] < 0),
             "错过盈利": sum(1 for i in skipped if i["hyp_pnl"] > 0),
