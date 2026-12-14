@@ -427,6 +427,11 @@ class Handler(BaseHTTPRequestHandler):
                 days = 14
             body = json.dumps(review.build_review(days), ensure_ascii=False).encode("utf-8")
             content_type = "application/json; charset=utf-8"
+        elif self.path.startswith("/api/scorecard"):
+            from workflow import scorecard
+
+            body = json.dumps(scorecard.summary(), ensure_ascii=False).encode("utf-8")
+            content_type = "application/json; charset=utf-8"
         elif self.path.startswith("/api/sources"):
             from workflow import sources
 

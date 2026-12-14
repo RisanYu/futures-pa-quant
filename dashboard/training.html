@@ -54,6 +54,12 @@
   <section class="stats" id="stats"></section>
 
   <section class="glass card">
+    <h2>奖惩记分卡 <span class="muted" style="font-weight:400;font-size:12px">赚钱/正确跳过加分，亏钱/漏大行情减分；奖励升杠杆档、惩罚降权暂停；token 必须换回战绩</span></h2>
+    <div class="stats" id="sc" style="margin:0"></div>
+    <div class="sub" id="scnote"></div>
+  </section>
+
+  <section class="glass card">
     <h2>拟合状态（全样本 vs 样本外后30%） <span id="fitbadge" class="tag"></span></h2>
     <table id="fit"></table>
     <div class="sub" id="fitnote"></div>
@@ -191,7 +197,21 @@ function draw(){
   });
 }
 
-async function loadAll(){ await loadTraining(); await loadStrategy(); await loadKline(); }
+async function loadScorecard(){
+  try{
+    const d = await (await fetch("/api/scorecard")).json();
+    document.getElementById("sc").innerHTML =
+      card("总分", d["总分"]) +
+      card("token成本", (d["token成本"]??"0")+" 元", "累计 LLM 花费") +
+      card("已实现盈亏", (d["已实现盈亏"]??"0")+" 元") +
+      card("token效率", d["token效率"]==null?"—":d["token效率"], "盈亏/token，<1 即亏本") +
+      card("结算", (d["结算时间"]||"—").slice(5,16));
+    document.getElementById("scnote").innerHTML =
+      `奖励品种 <b class="bad">${(d["奖励品种"]||[]).join("、")||"无"}</b> · 惩罚 <b class="good">${(d["惩罚品种"]||[]).join("、")||"无"}</b> · 暂停 <b class="warn">${(d["暂停品种"]||[]).join("、")||"无"}</b>`;
+  }catch(e){}
+}
+
+async function loadAll(){ await loadTraining(); await loadStrategy(); await loadKline(); await loadScorecard(); }
 document.getElementById("sym").addEventListener("change", e=>{ CUR=e.target.value; loadAll(); });
 window.addEventListener("resize", draw);
 loadAll();

@@ -67,6 +67,12 @@ def in_session(code: str, now: datetime) -> bool:
     return any(s <= now < e for s, e in active_sessions(code, now))
 
 
+def same_session(code: str, a: datetime, b: datetime) -> bool:
+    """a、b 是否属于同一连续交易场次（排除午休/隔夜边界被误判为缺根）。"""
+    sessions = active_sessions(code, a) + active_sessions(code, b)
+    return any(s <= a and b <= e for s, e in sessions)
+
+
 def is_bar_closed(code: str, ts: int, tf_min: int, now: datetime) -> bool:
     """K线闭合硬条件：bar 起点+周期 已到，且该区间属于交易时段（跨小节的bar不存在）。"""
     start = datetime.fromtimestamp(ts)

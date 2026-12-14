@@ -76,7 +76,11 @@ def case_delete_bars():
             run = [t]
     if len(run) >= 7:
         runs.append(run)
-    victims = runs[0][2:6] if runs else tail[3:7]
+    if not runs:
+        check("删K用例：无≥7连续同场次bar，跳过", True)
+        clean_gate()
+        return
+    victims = runs[0][2:6]
     with store.db() as conn:
         conn.execute("DELETE FROM candles WHERE code=? AND tf='15' AND ts IN (%s)" % ",".join("?" * len(victims)), (code, *victims))
     with mock.patch.object(md, "intraday_bars", side_effect=ConnectionError("模拟断网")):

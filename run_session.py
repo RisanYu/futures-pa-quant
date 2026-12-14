@@ -72,6 +72,13 @@ def run_workflow_once(pa_max: int, poll_seconds: int) -> None:
             time.sleep(poll_seconds)
     log.info("工作流结束，退出码 %s", process.returncode)
     summarize_last_run()
+    try:
+        from workflow import scorecard
+
+        sc = scorecard.refresh()
+        log.info("记分卡结算：总分 %s，token效率 %s，惩罚 %s", sc["总分"], sc["token效率"], sc["惩罚品种"])
+    except Exception as exc:  # noqa: BLE001
+        log.warning("记分卡结算失败：%s", exc)
 
 
 def cycle_snapshot() -> dict:

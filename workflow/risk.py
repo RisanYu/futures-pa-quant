@@ -114,17 +114,21 @@ def open_risk(broker: PaperBroker, prices: dict, exclude: str | None = None) -> 
 
 
 def choose_leverage(conf, rollout_rec, requested, equity: float, margin_room: float,
-                    price: float, multiplier: float, margin_rate: float) -> float:
-    """杠杆自选：置信度定档、本金薄/现金紧/rollout放弃则压到无杠杆，经理请求只可下调不可上调。"""
+                    price: float, multiplier: float, margin_rate: float, bonus: int = 0) -> float:
+    """杠杆自选：置信度定档、本金薄/现金紧/rollout放弃压到无杠杆；记分卡 bonus 奖惩调档（+1 升档，-1 强制无杠杆）。"""
     cap = leverage_cap()
     c = conf or 0
     if equity < NO_LEV_BELOW_EQUITY and c < LEV_CONF_VERY_HIGH:
-        cap = min(cap, 1.0)
+        cap = min(cap, 1.0 if bonus <= 0 else 2.0)  # 被奖励的品种可在小本金下适度到2倍
     if c >= LEV_CONF_HIGH:
         tier = cap
     elif c >= LEV_CONF_MID:
         tier = min(cap, 2.0)
     else:
+        tier = 1.0
+    if bonus > 0:
+        tier = cap
+    elif bonus < 0:
         tier = 1.0
     if rollout_rec == "放弃":
         tier = min(tier, 1.0)

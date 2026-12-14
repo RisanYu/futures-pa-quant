@@ -108,7 +108,7 @@ def series_quality(code: str, tf: str, now: datetime) -> tuple[list[str], list[s
     for a, b in zip(tlist, tlist[1:]):
         da, db = datetime.fromtimestamp(a), datetime.fromtimestamp(b)
         if tf.isdigit():
-            missing = (b - a) / 60 > int(tf) * 1.4 and contracts.in_session(code, da) and contracts.in_session(code, db)
+            missing = (b - a) / 60 > int(tf) * 1.4 and contracts.same_session(code, da, db)
         else:
             from .calendar import trade_dates
 
