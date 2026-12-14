@@ -24,6 +24,11 @@ BASELINE = STATE_DIR / "health_baseline.json"
 ALERTS = STATE_DIR / "health_alerts.json"
 COOLDOWN = 1800
 DROP_PCT = 0.05
+DAY_SESSIONS = ((clock(9, 0), clock(11, 30)), (clock(13, 30), clock(15, 0)))
+
+
+def _in_day_session(t: clock) -> bool:
+    return any(s <= t < e for s, e in DAY_SESSIONS)
 
 
 def _read(path) -> dict:
@@ -73,13 +78,15 @@ def checks(now: datetime) -> dict[str, str | None]:
     else:
         out["sources"] = None
 
-    if hours:
+    out["data_stale"] = None
+    if _in_day_session(now.time()):
         log = STATE_DIR / "data_sync.log"
         try:
             age = (now.timestamp() - log.stat().st_mtime) / 60
         except OSError:
             age = 999
-        out["data_stale"] = f"行情数据断流：data_sync.log 已 {age:.0f} 分钟未更新" if age > 15 else None
+        if age > 20:
+            out["data_stale"] = f"行情数据断流：data_sync.log 已 {age:.0f} 分钟未更新"
 
     broker = make_broker()
     prices = md.live_prices([v.code for v in UNIVERSE])
