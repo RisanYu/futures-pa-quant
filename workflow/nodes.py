@@ -713,7 +713,7 @@ def _execute_locked(state: WorkflowState) -> dict:
             if item and current != 0:
                 broker.order(code, target, price, stop, target_price, "更新止损止盈")
             continue
-        # 隔夜缺口保护：缺口不安全品种 14:50 后强制平隔夜（日内仍由止损管）
+        # 隔夜缺口保护：缺口不安全品种在收盘前窗口强制平隔夜（日内仍由止损管）
         from .risk import gap_unsafe
 
         if target != 0 and gap_unsafe(code, price, equity) and _contracts.flat_deadline(datetime.now()):
@@ -777,7 +777,13 @@ def _execute_locked(state: WorkflowState) -> dict:
 
     now = datetime.now()
     if not halt:
-        pending = [
+        # 合并保留未过期/未触发的旧条件单，避免每轮覆盖把等待中的挂单抹掉
+        try:
+            old = json.loads(PENDING_ORDERS_PATH.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            old = []
+        old = [o for o in old if o.get("expires_at", "") > now.isoformat(timespec="seconds") and not broker.position(o["code"])]
+        new = [
             {
                 **item,
                 "created_at": now.isoformat(timespec="seconds"),
@@ -785,7 +791,34 @@ def _execute_locked(state: WorkflowState) -> dict:
             }
             for item in state.get("plan", {}).get("pending", [])
         ]
+        new_codes = {p["code"] for p in new}
+        pending = [o for o in old if o["code"] not in new_codes] + new
+        from . import contracts as _ct
+        from .settings import NIGHT_EXPERIENCE_MODE, NIGHT_EXPERIENCE_MIN_CONF
+
+        if NIGHT_EXPERIENCE_MODE and intraday and _ct.in_night(now):
+            kept = []
+            for p in pending:
+                code = p["code"]
+                conf = (state.get("pa_decisions", {}).get(code) or {}).get("trade_confidence") or 0
+                price = prices.get(code)
+                dist = abs(p["entry_price"] / price - 1) if price else 0
+                limits = position_limits(broker, code, price, p.get("stop_loss") or price * 0.98, equity, prices)
+                if (conf >= NIGHT_EXPERIENCE_MIN_CONF and dist > 0.003 and limits["max_lots"] >= 1
+                        and not broker.position(code) and not _ct.flat_deadline(now)):
+                    sign = 1 if p["direction"] == "long" else -1
+                    res = broker.order(code, sign, price, p.get("stop_loss"), p.get("take_profit"),
+                                       (p.get("reason") or "") + "｜夜盘体验档市价")
+                    orders.append({"品种": NAMES[code], "动作": "开多" if sign > 0 else "开空", "目标手数": sign,
+                                   "状态": res["status"], "说明": res["message"], "成交": res["fills"],
+                                   "止损价": p.get("stop_loss"), "止盈价": p.get("take_profit"),
+                                   "原因": "夜盘体验档市价", "杠杆": 1.0})
+                else:
+                    kept.append(p)
+            pending = kept
         PENDING_ORDERS_PATH.write_text(json.dumps(pending, ensure_ascii=False, indent=2), encoding="utf-8")
+        for p in pending:
+            notify.emit("pending", f"【挂单等触发】{NAMES[p['code']]} {'多' if p['direction']=='long' else '空'}{p['lots']}手 {p['order_type']} @ {p['entry_price']}（{p['expires_at'][11:16]}前有效）\n{p.get('reason','')}")
     else:
         try:
             pending = json.loads(PENDING_ORDERS_PATH.read_text(encoding="utf-8"))
