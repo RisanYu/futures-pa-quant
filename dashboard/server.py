@@ -83,7 +83,7 @@ def _live_prices(codes: list[str]) -> dict[str, float]:
         return cached
     try:
         url = "https://hq.sinajs.cn/list=" + ",".join("nf_" + BY_CODE[code].sina for code in codes)
-        response = requests.get(url, headers={"Referer": "https://www.finance.sina.com.cn"}, timeout=6)
+        response = requests.get(url, headers={"Referer": "https://finance.sina.com.cn"}, timeout=6)
         response.encoding = "gbk"
         prices = {}
         for sina, raw in re.findall(r'var hq_str_nf_(\w+)="([^"]*)"', response.text):
@@ -166,6 +166,8 @@ def _snapshot() -> dict:
             "order_type": o["order_type"],
             "lots": o["lots"],
             "entry_price": o["entry_price"],
+            "price": prices.get(o["code"]),
+            "dist_pct": round((o["entry_price"] / prices[o["code"]] - 1) * 100, 2) if prices.get(o["code"]) else None,
             "expires_at": (o.get("expires_at") or "")[11:16],
         }
         for o in pending_raw
