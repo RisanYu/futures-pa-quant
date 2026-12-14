@@ -111,7 +111,7 @@ def print_report(result: dict) -> None:
         print(f"  触发{fill['reason']}：{fill['symbol']} {fill['volume']} 手 @ {fill['price']}，盈亏 {fill['pnl']:.0f} 元")
     friction = account.get("摩擦成本") or {}
     if friction:
-        print(f"  已付出的摩擦成本：手续费 {friction['fee']:.2f} 元，滑点 {friction['slippage']:.2f} 元，合计 {friction['total']:.2f} 元（已从盈亏中扣除）")
+        print(f"  已付出的摩擦成本：手续费 {friction['fee']:.2f} 元，滑点 {friction['slippage']:.2f} 元，token {friction.get('token', 0):.2f} 元，合计 {friction['total']:.2f} 元（已从盈亏中扣除）")
     prompt, completion, cached = _usage_totals(result)
     if prompt or completion:
         cost, peak = _cost_estimate(prompt, completion, cached)
@@ -137,6 +137,11 @@ def main() -> None:
     STATE_DIR.mkdir(parents=True, exist_ok=True)
     (STATE_DIR / "last_run.json").write_text(json.dumps(result, ensure_ascii=False, indent=2, default=str), encoding="utf-8")
     print(f"\n完整结果已保存到 {STATE_DIR / 'last_run.json'}")
+
+    from workflow import token_cost
+
+    prompt, completion, cached = _usage_totals(result)
+    token_cost.record_cycle(prompt, completion, cached, "workflow")
 
     from workflow import notify
 

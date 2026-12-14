@@ -398,6 +398,15 @@ def _screen(state: WorkflowState, direction: str) -> list[dict]:
     return candidates
 
 
+def _friction_with_token(broker) -> dict:
+    from . import token_cost
+
+    fr = broker.friction_summary()
+    tc = token_cost.summary()
+    return {**fr, "token": tc["token_total"], "token_cycles": tc["token_cycles"],
+            "total": round(fr["total"] + tc["token_total"], 2)}
+
+
 def _friction_labels(cost: dict) -> dict:
     return {"手续费": cost["fee"], "滑点": cost["slippage"], "合计": cost["amount"], "占价格%": cost["pct_of_price"]}
 
@@ -742,7 +751,7 @@ def _execute_locked(state: WorkflowState) -> dict:
         "权益": round(broker.equity(prices), 2),
         "可用资金": round(broker.cash, 2),
         "累计盈亏": round(broker.equity(prices) - broker.initial_cash, 2),
-        "摩擦成本": broker.friction_summary(),
+        "摩擦成本": _friction_with_token(broker),
         "持仓": [
             {
                 "品种": NAMES[pos.symbol],

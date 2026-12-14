@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 from datetime import datetime
 
-from workflow import ablation, memory, store
+from workflow import ablation, memory, store, token_cost
 from workflow.settings import ALPHA_WORK_DIR, STATE_DIR
 
 
@@ -68,7 +68,9 @@ def build(run_replay: bool = True) -> dict:
         "OOS": {"采用": len(adopted), "均净": round(sum(oos_nets) / len(oos_nets), 1) if oos_nets else None},
         "消融": edge,
         "回撤": dd,
-        "模拟": {"平仓笔数": len(closed), "观察天数": days, "均盈亏": round(sum(pnls) / len(pnls), 1) if pnls else None},
+        "模拟": {"平仓笔数": len(closed), "观察天数": days, "均盈亏": round(sum(pnls) / len(pnls), 1) if pnls else None,
+                 "token成本": token_cost.summary()["token_total"],
+                 "含token净盈亏": round(sum(pnls) - token_cost.summary()["token_total"], 1)},
         "观察": {"起点": obs["start"], "天数": days, "目标天": 90, "预计达标": target_date, "目标笔": 200},
         "LLM角色": role_rec,
         "门槛": gates,

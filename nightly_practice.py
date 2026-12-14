@@ -137,7 +137,10 @@ def main() -> None:
             losses += row["pnl"] <= 0
     trades = wins + losses
     cost = ((prompt - cached) * 1.0 + cached * 0.02 + completion * 4.0) / 1_000_000
-    print(f"练习完成：{trades} 笔假设交易，胜 {wins} 负 {losses}；token 输入 {prompt:,}（缓存 {cached:,}）输出 {completion:,}，空闲价约 {cost:.2f} 元", flush=True)
+    from workflow import token_cost
+
+    token_cost.record_cycle(prompt, completion, cached, "practice")
+    print(f"练习完成：{trades} 笔假设交易，胜 {wins} 负 {losses}；token 输入 {prompt:,}（缓存 {cached:,}）输出 {completion:,}，空闲价约 {cost:.2f} 元（已计入摩擦成本）", flush=True)
     marker.write_text(datetime.now().isoformat(timespec="seconds"), encoding="utf-8")
 
     if not args.no_mine:
@@ -145,7 +148,7 @@ def main() -> None:
             subprocess.Popen(
                 [PYTHON, "-X", "utf8", str(ROOT / "nightly_mine.py")],
                 cwd=ROOT, stdout=mine_log, stderr=subprocess.STDOUT,
-                creationflags=subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP,
+                creationflags=subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW,
             )
         print("已接续夜间因子挖掘", flush=True)
 

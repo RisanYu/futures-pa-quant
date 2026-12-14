@@ -47,6 +47,9 @@ def build() -> dict:
     from workflow import market_data as md
 
     qs_metrics, report = {}, None
+    from workflow import token_cost
+
+    tc = token_cost.summary()
     if daily:
         import pandas as pd
 
@@ -92,6 +95,8 @@ def build() -> dict:
         "quote_latency_ms": round(md.quote_latency_ms(), 1),
         "quantstats": qs_metrics,
         "tear_sheet": str(report) if report and report.exists() else None,
+        "token_total": tc["token_total"],
+        "net_after_token": round(equity - broker.initial_cash - tc["token_total"], 1),
     }
 
 
@@ -109,6 +114,7 @@ def main() -> None:
         f"最大回撤 {r['max_drawdown_pct']:.2f}%，止损 {r['stop_outs']} 次，最大连亏 {r['max_consecutive_losses']} 笔",
         f"期间最低权益 {r['min_equity']:.0f} 元，保本线 {r['floor']:.0f} 元，{'曾触及保本线' if r['floor_breached'] else '未触及保本线'}",
         f"滑点合计 {r['slippage_total']:.2f} 元（每手 {r['slippage_per_lot']:.2f}），最近报价接口延迟 {r['quote_latency_ms']:.0f}ms",
+        f"token 成本累计 {r['token_total']:.2f} 元；扣除 token 后净盈亏 {r['net_after_token']:+.0f} 元",
         "结论：" + ("曲线经受住震荡，未破保本线" if not r["floor_breached"] and r["max_drawdown_pct"] < 10 else "曲线波动偏大或曾触保本线，需复盘风控参数"),
     ]
     text = "\n".join(lines)

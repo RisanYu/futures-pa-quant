@@ -115,6 +115,7 @@
     <span class="k">摩擦成本（已从盈亏中扣除）</span>
     <span>手续费 <b id="fee">—</b></span>
     <span>滑点 <b id="slippage">—</b></span>
+    <span>token <b id="feeToken">—</b></span>
     <span>合计 <b id="frictionTotal">—</b></span>
     <span class="note" id="closingCost">平掉当前持仓预计还需 —</span>
   </section>
@@ -185,6 +186,7 @@
     const friction = data.friction || { fee: 0, slippage: 0, total: 0 };
     $("fee").textContent = fmt(friction.fee) + " 元";
     $("slippage").textContent = fmt(friction.slippage) + " 元";
+    $("feeToken").textContent = fmt(friction.token || 0) + " 元";
     $("frictionTotal").textContent = fmt(friction.total) + " 元";
     $("closingCost").textContent = (data.positions || []).length
       ? "平掉当前持仓预计还需 " + fmt(data.closing_cost) + " 元"

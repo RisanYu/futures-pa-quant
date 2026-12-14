@@ -171,6 +171,9 @@ def _snapshot() -> dict:
         for o in pending_raw
         if o.get("code") in BY_CODE
     ]
+    from workflow import token_cost
+
+    tc = token_cost.summary()
     return {
         "status": "ok",
         "updated_at": datetime.now().strftime("%H:%M:%S"),
@@ -183,7 +186,8 @@ def _snapshot() -> dict:
         "realized": realized,
         "fees": fees,
         "net_pnl": equity - account["initial_cash"],
-        "friction": {"fee": fees, "slippage": slippage_paid, "total": fees + slippage_paid},
+        "friction": {"fee": fees, "slippage": slippage_paid, "token": tc["token_total"],
+                     "total": fees + slippage_paid + tc["token_total"]},
         "closing_cost": round(closing_cost, 2),
         "principal_floor": floor_equity(),
         "phase": phase(),
