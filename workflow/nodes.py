@@ -215,6 +215,21 @@ def _intraday_codes(state: WorkflowState, cap: int) -> list[str]:
     picked = [pos.symbol for pos in broker.positions]
     signals = state.get("signals", {})
 
+    def today_open(code: str) -> float:
+        df = store.load_candles(code, INTRADAY_PERIOD)
+        if df is None or df.empty:
+            return 0.0
+        today = datetime.now().strftime("%Y-%m-%d")
+        t = df[df["time"].map(lambda x: datetime.fromtimestamp(int(x)).strftime("%Y-%m-%d") == today)]
+        return float(t["open"].iloc[0]) if len(t) else 0.0
+
+    def mover(code: str) -> float:
+        o = today_open(code)
+        return abs(prices.get(code, 0) / o - 1) if o else 0.0
+
+    movers = sorted(NAMES, key=mover, reverse=True)
+    picked += [c for c in movers[:cap] if c not in picked]
+
     def strength(code: str) -> float:
         signal = signals.get(code, {})
         return abs(float(signal.get("position") or 0)) if signal.get("state") == "ok" else 0.0

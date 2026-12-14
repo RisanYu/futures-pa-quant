@@ -14,7 +14,8 @@ from datetime import datetime, time as clock, timedelta
 from filelock import FileLock, Timeout
 
 from workflow.calendar import is_trading_day
-from workflow.settings import GUARDIAN_POLL_SECONDS, PYTHON, ROOT, SESSION_INTERVAL_MIN, STATE_DIR
+from workflow.market_data import live_prices as md_live_prices
+from workflow.settings import FAST_CHECK_SECONDS, FAST_TRIGGER_PCT, GUARDIAN_POLL_SECONDS, PYTHON, ROOT, SESSION_INTERVAL_MIN, STATE_DIR
 
 DAY_SESSIONS = ((clock(9, 0), clock(11, 30)), (clock(13, 30), clock(15, 0)))
 NIGHT_SESSIONS = ((clock(21, 0), clock(23, 0)),)
@@ -65,11 +66,33 @@ def run_workflow_once(pa_max: int, poll_seconds: int) -> None:
             cwd=ROOT,
             stdout=output,
             stderr=subprocess.STDOUT,
+            creationflags=subprocess.CREATE_NO_WINDOW,
         )
         while process.poll() is None:
             time.sleep(poll_seconds)
     log.info("工作流结束，退出码 %s", process.returncode)
     summarize_last_run()
+
+
+def cycle_snapshot() -> dict:
+    try:
+        return json.loads((STATE_DIR / "last_run.json").read_text(encoding="utf-8")).get("prices") or {}
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+
+def fast_trigger(snap: dict) -> str | None:
+    """上一轮价格快照对比实时价，任一品种急变≥FAST_TRIGGER_PCT 返回该品种。"""
+    if not snap:
+        return None
+    from workflow.settings import UNIVERSE
+
+    live = md_live_prices([v.code for v in UNIVERSE])
+    for code, p in live.items():
+        base = snap.get(code)
+        if base and abs(p / base - 1) >= FAST_TRIGGER_PCT:
+            return code
+    return None
 
 
 def main() -> None:
@@ -97,6 +120,8 @@ def main() -> None:
     log.info("交易时段守护已启动：间隔 %s 分钟，风控每 %s 秒，夜盘=%s", args.interval_min, args.poll_seconds, args.night)
 
     last_run = 0.0
+    last_check = 0.0
+    snap: dict = {}
     while True:
         now = datetime.now()
         if not is_trading_day(now.date()):
@@ -111,8 +136,18 @@ def main() -> None:
         if time.monotonic() - last_run >= args.interval_min * 60:
             run_workflow_once(args.pa_max, args.poll_seconds)
             last_run = time.monotonic()
+            snap = cycle_snapshot()
         else:
-            time.sleep(args.poll_seconds)
+            if time.monotonic() - last_check >= FAST_CHECK_SECONDS:
+                last_check = time.monotonic()
+                code = fast_trigger(snap)
+                if code and time.monotonic() - last_run >= 180:
+                    log.info("快速触发：%s 自上一轮急变≥%.1f%%，插队一轮", code, FAST_TRIGGER_PCT * 100)
+                    run_workflow_once(args.pa_max, args.poll_seconds)
+                    last_run = time.monotonic()
+                    snap = cycle_snapshot()
+            else:
+                time.sleep(min(args.poll_seconds, 10))
 
 
 if __name__ == "__main__":
