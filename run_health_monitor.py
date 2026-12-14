@@ -1,8 +1,9 @@
-"""健康监控：进程存活 / 权益骤降 / 熔断 / 数据断流 → QQ 推送告警。
+"""健康监控 + 自愈：进程存活 / 权益骤降 / 熔断 / 数据断流 → 自动拉起缺失进程 → QQ 推送。
 
 对应参考架构里「容器挂了 / 余额骤降直接发手机」的监控脚本。
-每 60 秒自检一轮；同一告警 30 分钟内不重复发，恢复时发一条恢复通知。
-由看门狗拉起常驻。
+每 60 秒自检一轮；发现进程缺失**立即自动拉起**（自愈），拉起成功推"已自愈"，
+反复缺失（30分钟3次）或拉起失败才升级人工告警；同一告警 30 分钟内不重复发。
+由看门狗拉起常驻；看门狗10分钟巡检作为二层兜底。
 """
 from __future__ import annotations
 
@@ -17,7 +18,7 @@ from workflow import market_data as md, notify
 from workflow.breaker import deepseek
 from workflow.calendar import is_trading_day
 from workflow.risk import floor_equity, make_broker
-from workflow.settings import GUARDIAN_POLL_SECONDS, STATE_DIR, UNIVERSE
+from workflow.settings import GUARDIAN_POLL_SECONDS, ROOT, STATE_DIR, UNIVERSE
 
 BASELINE = STATE_DIR / "health_baseline.json"
 ALERTS = STATE_DIR / "health_alerts.json"
@@ -92,6 +93,54 @@ def checks(now: datetime) -> dict[str, str | None]:
     return out
 
 
+def heal_missing(results: dict, now: datetime) -> list[str]:
+    """进程缺失→立即自动拉起；返回本轮自愈成功的标签。反复缺失停止重试升级人工。"""
+    healed = []
+    for key, msg in list(results.items()):
+        if not msg or not key.startswith("proc:"):
+            continue
+        label = key[5:]
+        att = _ATTEMPTS.setdefault(label, {"n": 0, "first": now.timestamp()})
+        if now.timestamp() - att["first"] > 1800:
+            att.update(n=0, first=now.timestamp())
+        if att["n"] >= 3:
+            results[key] = f"{label} 反复缺失（30分钟内自动拉起3次仍死），停止重试，需人工检查"
+            continue
+        att["n"] += 1
+        try:
+            _HEAL[key]()
+        except Exception as exc:  # noqa: BLE001
+            results[key] = f"{label} 缺失且自动拉起失败：{type(exc).__name__}: {exc}"
+            continue
+        time.sleep(3)
+        kw, excl = _KW[label]
+        if watchdog.running(kw, excl):
+            results[key] = None
+            healed.append(label)
+        else:
+            results[key] = f"{label} 缺失，自动拉起后仍未运行（第{att['n']}次）"
+    return healed
+
+
+_HEAL = {
+    "proc:本地监控3000": lambda: watchdog.start(["-X", "utf8", "dashboard\\server.py"]),
+    "proc:公网监控8443": lambda: watchdog.start(["-X", "utf8", "dashboard\\server.py", "--public", "--tls"]),
+    "proc:数据同步": lambda: watchdog.start_logged(["-u", "-X", "utf8", "run_data_sync.py"], STATE_DIR / "data_sync.log"),
+    "proc:QQ推送": lambda: watchdog.start_bat(ROOT / "QQ推送.bat"),
+    "proc:交易时段守护": lambda: watchdog.start(["-X", "utf8", "run_session.py"]),
+    "proc:风控守护": lambda: watchdog.start(["-X", "utf8", "run_guardian.py"]),
+}
+_KW = {
+    "本地监控3000": ("dashboard\\server.py", "--public"),
+    "公网监控8443": ("dashboard\\server.py --public", None),
+    "数据同步": ("run_data_sync.py", None),
+    "QQ推送": ("qq_bot_adapter.py", None),
+    "交易时段守护": ("run_session.py", None),
+    "风控守护": ("run_guardian.py", None),
+}
+_ATTEMPTS: dict = {}
+
+
 def main() -> None:
     STATE_DIR.mkdir(parents=True, exist_ok=True)
     lock = FileLock(str(STATE_DIR / "health.lock"), timeout=0)
@@ -100,11 +149,12 @@ def main() -> None:
     except Timeout:
         print("已有健康监控在运行，退出")
         return
-    print("健康监控启动：每 60 秒自检，异常推 QQ", flush=True)
+    print("健康监控启动：每 60 秒自检，缺失自动拉起，异常推 QQ", flush=True)
     while True:
         now = datetime.now()
         try:
             results = checks(now)
+            healed = heal_missing(results, now)
         except Exception as exc:  # noqa: BLE001
             print(f"自检失败：{exc}", flush=True)
             time.sleep(60)
@@ -112,6 +162,12 @@ def main() -> None:
         alerts = _read(ALERTS)
         active = set(alerts.get("active", []))
         last = alerts.get("last", {})
+        last_heal = alerts.get("last_heal", {})
+        for label in healed:
+            if now.timestamp() - last_heal.get(label, 0) >= COOLDOWN:
+                notify.emit("alert", f"【期货模拟盘·自愈】{now:%m-%d %H:%M}\n{label} 进程缺失，已自动拉起，无需人工")
+                last_heal[label] = now.timestamp()
+                print(f"[自愈] {label}", flush=True)
         for key, message in results.items():
             if message:
                 if key not in active and (now.timestamp() - last.get(key, 0)) >= COOLDOWN:
@@ -123,7 +179,7 @@ def main() -> None:
                 notify.emit("alert", f"【期货模拟盘·恢复】{now:%m-%d %H:%M}\n{key} 已恢复正常")
                 active.discard(key)
                 print(f"[恢复] {key}", flush=True)
-        _write(ALERTS, {"active": sorted(active), "last": last})
+        _write(ALERTS, {"active": sorted(active), "last": last, "last_heal": last_heal})
         time.sleep(60)
 
 
