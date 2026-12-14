@@ -151,6 +151,10 @@ def tick() -> list[dict]:
                 }
             )
         if remaining != pending:
+            removed = [o for o in pending if o not in remaining]
+            for o in removed:
+                if o.get("expires_at", "") <= now:
+                    notify.emit("pending", f"【挂单过期撤单】{NAMES[o['code']]} {o['order_type']} @ {o['entry_price']} 未触发，已撤")
             _save_pending(remaining)
         memory.ingest_fills(broker.fills[fills_before:])
         live = _get_live()
