@@ -135,7 +135,7 @@ _HEAL = {
     "proc:公网监控8443": lambda: watchdog.start(["-X", "utf8", "dashboard\\server.py", "--public", "--tls"]),
     "proc:数据同步": lambda: watchdog.start_logged(["-u", "-X", "utf8", "run_data_sync.py"], STATE_DIR / "data_sync.log"),
     "proc:QQ推送": lambda: watchdog.start_bat(ROOT / "QQ推送.bat"),
-    "proc:交易时段守护": lambda: watchdog.start(["-X", "utf8", "run_session.py"]),
+    "proc:交易时段守护": lambda: watchdog.start(["-X", "utf8", "run_session.py", "--night"]),
     "proc:风控守护": lambda: watchdog.start(["-X", "utf8", "run_guardian.py"]),
 }
 _KW = {
