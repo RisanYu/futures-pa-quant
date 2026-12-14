@@ -9,9 +9,13 @@ from .settings import (
     CASH_RESERVE_PCT,
     DAILY_RISK_PCT,
     INITIAL_CASH,
+    LEV_CONF_HIGH,
+    LEV_CONF_MID,
+    LEV_CONF_VERY_HIGH,
     MAX_LOTS,
     MAX_MARGIN_PER_LOT,
     MAX_NOTIONAL_LEVERAGE,
+    NO_LEV_BELOW_EQUITY,
     PAPER_ACCOUNT_PATH,
     PER_TRADE_LOSS_CAP_PCT,
     PHASE_B_EQUITY,
@@ -108,8 +112,35 @@ def open_risk(broker: PaperBroker, prices: dict, exclude: str | None = None) -> 
     return total
 
 
+def choose_leverage(conf, rollout_rec, requested, equity: float, margin_room: float,
+                    price: float, multiplier: float, margin_rate: float) -> float:
+    """杠杆自选：置信度定档、本金薄/现金紧/rollout放弃则压到无杠杆，经理请求只可下调不可上调。"""
+    cap = leverage_cap()
+    c = conf or 0
+    if equity < NO_LEV_BELOW_EQUITY and c < LEV_CONF_VERY_HIGH:
+        cap = min(cap, 1.0)
+    if c >= LEV_CONF_HIGH:
+        tier = cap
+    elif c >= LEV_CONF_MID:
+        tier = min(cap, 2.0)
+    else:
+        tier = 1.0
+    if rollout_rec == "放弃":
+        tier = min(tier, 1.0)
+    if requested:
+        try:
+            tier = min(tier, max(1.0, float(requested)))
+        except (TypeError, ValueError):
+            pass
+    per_lot_margin = price * multiplier * margin_rate
+    if per_lot_margin > 0 and margin_room < 2 * per_lot_margin:
+        tier = min(tier, 1.0)
+    return max(1.0, tier)
+
+
 def position_limits(broker: PaperBroker, code: str, price: float, stop, equity: float, prices: dict | None = None,
-                    floor: float | None = None, principal: float | None = None) -> dict:
+                    floor: float | None = None, principal: float | None = None,
+                    leverage: float | None = None) -> dict:
     """按风险预算、总杠杆和可用资金算出最多能开几手。"""
     prices = prices or {}
     inst = broker.instruments[code]
@@ -120,7 +151,8 @@ def position_limits(broker: PaperBroker, code: str, price: float, stop, equity: 
 
     risk_room = max(0.0, risk_budget(equity, floor, principal) - open_risk(broker, prices, exclude=code))
     risk_lots = int(risk_room // per_lot_risk) if per_lot_risk > 0 else 0
-    leverage_room = max(0.0, equity * leverage_cap() - notional_value(broker, prices, exclude=code))
+    lev = leverage_cap() if leverage is None else leverage
+    leverage_room = max(0.0, equity * lev - notional_value(broker, prices, exclude=code))
     leverage_lots = int(leverage_room // per_lot_notional) if per_lot_notional > 0 else 0
     # 20% 现金储备不可动用
     margin_room = max(0.0, broker.cash - CASH_RESERVE_PCT * equity)

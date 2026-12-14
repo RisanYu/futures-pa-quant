@@ -50,6 +50,11 @@ PHASE_B_EQUITY = 20000.0
 PHASE_B_LEVERAGE = 2.0
 PHASE_B_RISK_PCT = 0.02
 PHASE_B_FLOOR_PCT = 0.02
+# 杠杆由"把握+现金"自选：本金低于该线默认无杠杆（除非极高把握）
+NO_LEV_BELOW_EQUITY = 10000.0
+LEV_CONF_VERY_HIGH = 85   # 本金薄时唯一可加杠杆的置信门槛
+LEV_CONF_HIGH = 80        # ≥此值可用到阶段杠杆上限
+LEV_CONF_MID = 65         # ≥此值最多 2 倍；再低无杠杆
 # 手数硬上限，实际手数由风险预算、杠杆和保证金共同决定
 MAX_LOTS = 10
 MAX_MARGIN_PER_LOT = 5000.0

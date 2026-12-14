@@ -26,6 +26,7 @@ SUITES = [
     ("scenarios", [PYTHON, "-u", "-X", "utf8", "tests/test_scenarios.py"]),
     ("llm_role", [PYTHON, "-u", "-X", "utf8", "tests/test_llm_role.py"]),
     ("parallel", [PYTHON, "-u", "-X", "utf8", "tests/test_parallel.py"]),
+    ("leverage", [PYTHON, "-u", "-X", "utf8", "tests/test_leverage.py"]),
 ]
 
 

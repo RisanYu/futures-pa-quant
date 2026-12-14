@@ -41,7 +41,9 @@ from .settings import (
     INTRADAY_BARS,
     INTRADAY_PA_SYMBOLS,
     INTRADAY_PERIOD,
+    LEV_CONF_VERY_HIGH,
     MAX_LOTS,
+    NO_LEV_BELOW_EQUITY,
     MAX_NOTIONAL_LEVERAGE,
     PAPER_ACCOUNT_PATH,
     PENDING_ORDERS_PATH,
@@ -454,9 +456,10 @@ _PORTFOLIO_SYSTEM = """你是期货模拟盘的交易经理。你会在收盘后
 12. 「交易记忆」记录了你近期平仓结果和各品种战绩。参考它：某品种近期连续亏损时要更谨慎或回避；同一开仓理由反复失败时要改变做法。但不要因为一两笔亏损就完全放弃有依据的机会。
 13. 决策结构：候选只来自价格行为分析师（PA）。每个候选附有「因子确认」和「日线结构」两项辅助信息——因子同向且日线同向时信心可以更强；因子反向、或日线趋势与开仓方向相反时，需要明显更强的理由才能开仓，逆势单应减半或放弃；但不要仅凭因子或均线信号开仓，也不要因为因子缺失就否定 PA 的明确信号。
 14. 每个候选附带「路径规划」：基于该品种历史走势采样模拟的结果，给出立即入场、限价入场、放弃三个动作的期望收益、胜率、止损概率和成交率。期望收益为负的动作不要选；「建议」是参考——建议限价就挂 condition 单，建议立即入场就放进 targets；若你有充分理由偏离建议，在 reason 里写明。
+15. 杠杆自选，不是默认满配：每个 target 可带 "leverage"（1=无杠杆，2，或阶段上限）。本金低于「无杠杆线」时系统默认不加杠杆，除非把握极高；置信度一般或 rollout 建议放弃时应选 1（无杠杆）。加杠杆只在把握足、现金充裕时进行——本金少就宁可无杠杆。
 
 只输出一个 JSON 对象，不要输出其他文字，格式如下：
-{{"targets":[{{"symbol":"品种名","lots":1,"stop_loss":1234.5,"take_profit":1300.0,"reason":"一句话说明"}}],"pending":[{{"symbol":"品种名","direction":"做多","lots":1,"order_type":"限价单","entry_price":1230.0,"stop_loss":1205.0,"take_profit":1290.0,"reason":"一句话说明"}}],"summary":"对整体决策的简要说明"}}"""
+{{"targets":[{{"symbol":"品种名","lots":1,"leverage":1,"stop_loss":1234.5,"take_profit":1300.0,"reason":"一句话说明"}}],"pending":[{{"symbol":"品种名","direction":"做多","lots":1,"order_type":"限价单","entry_price":1230.0,"stop_loss":1205.0,"take_profit":1290.0,"reason":"一句话说明"}}],"summary":"对整体决策的简要说明"}}"""
 
 
 def _parse_json(text: str) -> dict | None:
@@ -504,6 +507,8 @@ def portfolio(state: WorkflowState) -> dict:
             "现金储备要求": f"始终保留权益的 {CASH_RESERVE_PCT:.0%} 作为现金，不得用于开仓",
             "可亏额度": round(broker.equity(prices) - floor_equity(), 2),
             "名义市值上限": round(broker.equity(prices) * leverage_cap(), 2),
+            "无杠杆线": NO_LEV_BELOW_EQUITY,
+            "杠杆说明": f"本金低于 {NO_LEV_BELOW_EQUITY:.0f} 元默认无杠杆；把握≥{LEV_CONF_VERY_HIGH} 才可加杠杆",
             "当前名义市值": round(notional_value(broker, prices), 2),
         },
         "当前持仓": positions,
@@ -560,6 +565,7 @@ def portfolio(state: WorkflowState) -> dict:
                     "lots": lots,
                     "stop_loss": item.get("stop_loss"),
                     "take_profit": item.get("take_profit"),
+                    "leverage": item.get("leverage"),
                     "reason": str(item.get("reason") or ""),
                 }
             )
@@ -666,6 +672,12 @@ def _execute_locked(state: WorkflowState) -> dict:
     loss_limited = broker.day_start_equity - equity >= INITIAL_CASH * DAILY_LOSS_LIMIT_PCT
     wanted = {item["code"]: item for item in state.get("plan", {}).get("targets", [])}
     orders: list[dict] = []
+    lev_ctx: dict = {}
+    for grp in ("long_candidates", "short_candidates"):
+        for c in state.get(grp) or []:
+            code = CODES.get(c["品种"])
+            if code:
+                lev_ctx[code] = (c.get("分析师交易信心"), (c.get("路径规划") or {}).get("建议"))
 
     for code, name in NAMES.items():
         if halt:
@@ -692,17 +704,27 @@ def _execute_locked(state: WorkflowState) -> dict:
             stop = target_price = None
             note = (note + "｜隔夜缺口保护强制平") if note else "隔夜缺口保护强制平"
 
+        lev_used = None
         if target != 0:
             reason = _rejection_reason(broker, code, price, stop, equity, loss_limited)
             if reason is None and floor_hit:
                 reason = "已触及保本线，停止开新仓"
             if reason is None:
-                limits = position_limits(broker, code, price, stop, equity, prices)
+                from .risk import choose_leverage
+
+                conf, rec = lev_ctx.get(code, (None, None))
+                inst = BY_CODE[code]
+                margin_room = broker.cash - CASH_RESERVE_PCT * equity
+                lev_used = choose_leverage(conf, rec, item.get("leverage"), equity, margin_room,
+                                           price, inst.multiplier, inst.margin_rate)
+                limits = position_limits(broker, code, price, stop, equity, prices, leverage=lev_used)
                 if abs(target) > limits["max_lots"]:
                     if limits["max_lots"] == 0:
                         reason = limits["reason"] or "风控可开手数为 0"
                     else:
                         target = limits["max_lots"] * (1 if target > 0 else -1)
+                if lev_used and lev_used <= 1.0:
+                    note = (note + "｜无杠杆") if note else "无杠杆"
             if reason:
                 orders.append({"品种": name, "动作": "拒绝", "目标手数": target, "原因": reason})
                 if current == 0:
@@ -720,6 +742,7 @@ def _execute_locked(state: WorkflowState) -> dict:
                 "成交": result["fills"],
                 "止损价": stop,
                 "止盈价": target_price,
+                "杠杆": lev_used,
                 "原因": note,
             }
         )
