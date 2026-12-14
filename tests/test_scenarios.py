@@ -71,11 +71,24 @@ def case_gate_on_scenarios():
     (store.STATE_DIR / "ingest_anomalies.json").unlink(missing_ok=True)
 
 
+def case_night_session():
+    from datetime import datetime as dt
+
+    from workflow import contracts
+
+    mon = dt(2026, 12, 14, 21, 30)
+    check("周一21:30属夜盘", contracts.in_night(mon) and contracts.in_session("fg", mon))
+    check("22:55触发隔夜缺口保护", contracts.flat_deadline(dt(2026, 12, 14, 22, 55)))
+    check("14:55触发日盘保护", contracts.flat_deadline(dt(2026, 12, 14, 14, 55)))
+    check("午休不触发保护", not contracts.flat_deadline(dt(2026, 12, 14, 12, 0)))
+
+
 def main():
     case_rollover_gap()
     case_limit_locked()
     case_floor_liquidation()
     case_gate_on_scenarios()
+    case_night_session()
     failed = [n for n, ok in RESULTS if not ok]
     print(f"\n{len(RESULTS) - len(failed)}/{len(RESULTS)} 通过")
     if failed:

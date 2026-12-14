@@ -86,6 +86,14 @@ def main() -> None:
     print(f"夜间挖掘开始，目标 {target} 步/品种，截止 {deadline:%m-%d %H:%M}（CPU 闲置时持续挖掘）", flush=True)
 
     while datetime.now() < deadline:
+        now = datetime.now()
+        from workflow import contracts
+
+        if contracts.in_night(now):
+            wake = now.replace(hour=23, minute=0, second=0, microsecond=0)
+            print("[夜盘让路] 暂停训练至 23:00，实时交易经验优先", flush=True)
+            time.sleep(max(1, (wake - now).total_seconds()))
+            continue
         progressed = False
         for variety in UNIVERSE:
             if datetime.now() >= deadline:
@@ -114,6 +122,7 @@ def main() -> None:
                      "train", "--data-file", str(data_file), "--steps", str(target),
                      "--batch", str(args.batch)],
                     cwd=ALPHA_WORK_DIR, stdout=log, stderr=subprocess.STDOUT,
+                    creationflags=subprocess.CREATE_NO_WINDOW,
                 )
                 while process.poll() is None:
                     if datetime.now() >= deadline:

@@ -22,7 +22,7 @@ from workflow import market_data as md, sources, store
 from workflow.calendar import is_trading_day
 from workflow.settings import DATA_DIR, INTRADAY_PERIOD, UNIVERSE
 
-DAY_SESSIONS = ((clock(9, 0), clock(11, 30)), (clock(13, 30), clock(15, 0)))
+DAY_SESSIONS = ((clock(9, 0), clock(11, 30)), (clock(13, 30), clock(15, 0)), (clock(21, 0), clock(23, 0)))
 
 
 def log(message: str) -> None:

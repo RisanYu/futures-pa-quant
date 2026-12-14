@@ -70,13 +70,21 @@ def start_logged(args: list[str], log_path: Path) -> None:
 
 
 def start_bat(bat_path: Path) -> None:
+    # 经隐藏 vbs 启动，避免可见控制台窗口反复弹出
     subprocess.Popen(
-        ["cmd.exe", "/c", str(bat_path)],
+        ["wscript.exe", str(ROOT / "QQ隐藏启动.vbs")],
         cwd=str(ROOT),
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
         creationflags=subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP,
     )
+
+
+def in_trading_hours(now: datetime) -> bool:
+    if not is_trading_day(now.date()):
+        return False
+    t = now.time()
+    return (clock(8, 45) <= t <= clock(15, 5)) or (clock(20, 45) <= t <= clock(23, 5))
 
 
 def main() -> None:
@@ -95,9 +103,9 @@ def main() -> None:
     if not running("run_data_sync.py"):
         start_logged(["-u", "-X", "utf8", "run_data_sync.py"], STATE / "data_sync.log")
         started.append("数据同步")
-    if is_trading_day(now.date()) and clock(8, 45) <= now.time() <= clock(15, 5):
+    if in_trading_hours(now):
         if not running("run_session.py"):
-            start(["-X", "utf8", "run_session.py"])
+            start(["-X", "utf8", "run_session.py", "--night"])
             started.append("交易时段守护")
         if not running("run_guardian.py"):
             start(["-X", "utf8", "run_guardian.py"])
@@ -120,7 +128,7 @@ def main() -> None:
             started.append("夜间AI练习")
 
     # CPU 闲置就挖因子：交易日 8:00-15:30 之外、非交易日全天；练习在跑时让路
-    busy = is_trading_day(now.date()) and clock(8, 0) <= now.time() <= clock(15, 30)
+    busy = is_trading_day(now.date()) and (clock(8, 0) <= now.time() <= clock(15, 30) or clock(21, 0) <= now.time() <= clock(23, 0))
     # 自改进循环：每日空闲时跑一轮 测试→记录→回归告警
     si_marker = STATE / f"self_improve_{now:%Y%m%d}.done"
     if not busy and not si_marker.exists() and not running("self_improve.py"):

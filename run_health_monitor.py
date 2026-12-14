@@ -24,7 +24,7 @@ BASELINE = STATE_DIR / "health_baseline.json"
 ALERTS = STATE_DIR / "health_alerts.json"
 COOLDOWN = 1800
 DROP_PCT = 0.05
-DAY_SESSIONS = ((clock(9, 0), clock(11, 30)), (clock(13, 30), clock(15, 0)))
+DAY_SESSIONS = ((clock(9, 0), clock(11, 30)), (clock(13, 30), clock(15, 0)), (clock(21, 0), clock(23, 0)))
 
 
 def _in_day_session(t: clock) -> bool:
@@ -43,7 +43,8 @@ def _write(path, data) -> None:
 
 
 def in_hours(now: datetime) -> bool:
-    return is_trading_day(now.date()) and clock(8, 45) <= now.time() <= clock(15, 5)
+    t = now.time()
+    return is_trading_day(now.date()) and ((clock(8, 45) <= t <= clock(15, 5)) or (clock(20, 45) <= t <= clock(23, 5)))
 
 
 def checks(now: datetime) -> dict[str, str | None]:

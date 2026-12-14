@@ -9,6 +9,7 @@ from typing import TypedDict
 import pandas as pd
 
 from . import market_data as md, memory, notify, pa_bridge, store
+from . import contracts as _contracts
 from .rollout import RolloutParams, rollout_symbol
 from .broker import account_lock
 from .llm import build_llm
@@ -715,7 +716,7 @@ def _execute_locked(state: WorkflowState) -> dict:
         # 隔夜缺口保护：缺口不安全品种 14:50 后强制平隔夜（日内仍由止损管）
         from .risk import gap_unsafe
 
-        if target != 0 and gap_unsafe(code, price, equity) and datetime.now().time() >= clock(14, 50):
+        if target != 0 and gap_unsafe(code, price, equity) and _contracts.flat_deadline(datetime.now()):
             target = 0
             stop = target_price = None
             note = (note + "｜隔夜缺口保护强制平") if note else "隔夜缺口保护强制平"

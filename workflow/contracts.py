@@ -73,6 +73,19 @@ def same_session(code: str, a: datetime, b: datetime) -> bool:
     return any(s <= a and b <= e for s, e in sessions)
 
 
+NIGHT_WINDOW = (clock(21, 0), clock(23, 0))
+
+
+def in_night(now: datetime) -> bool:
+    return NIGHT_WINDOW[0] <= now.time() < NIGHT_WINDOW[1]
+
+
+def flat_deadline(now: datetime) -> bool:
+    """隔夜缺口保护强制平窗口：日盘收盘前14:50-15:00 与 夜盘收盘前22:50-23:00。"""
+    t = now.time()
+    return (clock(14, 50) <= t < clock(15, 0)) or (clock(22, 50) <= t < clock(23, 0))
+
+
 def is_bar_closed(code: str, ts: int, tf_min: int, now: datetime) -> bool:
     """K线闭合硬条件：bar 起点+周期 已到，且该区间属于交易时段（跨小节的bar不存在）。"""
     start = datetime.fromtimestamp(ts)
