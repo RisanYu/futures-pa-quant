@@ -28,6 +28,7 @@ SUITES = [
     ("parallel", [PYTHON, "-u", "-X", "utf8", "tests/test_parallel.py"]),
     ("leverage", [PYTHON, "-u", "-X", "utf8", "tests/test_leverage.py"]),
     ("scorecard", [PYTHON, "-u", "-X", "utf8", "tests/test_scorecard.py"]),
+    ("governor", [PYTHON, "-u", "-X", "utf8", "tests/test_governor.py"]),
 ]
 
 
