@@ -15,6 +15,7 @@ from .settings import (
     MAX_LOTS,
     MAX_MARGIN_PER_LOT,
     MAX_NOTIONAL_LEVERAGE,
+    MIN_LOT_RISK_PCT,
     NO_LEV_BELOW_EQUITY,
     PAPER_ACCOUNT_PATH,
     PER_TRADE_LOSS_CAP_PCT,
@@ -151,6 +152,9 @@ def position_limits(broker: PaperBroker, code: str, price: float, stop, equity: 
 
     risk_room = max(0.0, risk_budget(equity, floor, principal) - open_risk(broker, prices, exclude=code))
     risk_lots = int(risk_room // per_lot_risk) if per_lot_risk > 0 else 0
+    # 最小一手：单手续损≤权益×MIN_LOT_RISK_PCT 时至少允许1手
+    if risk_lots == 0 and per_lot_risk > 0 and per_lot_risk <= equity * MIN_LOT_RISK_PCT:
+        risk_lots = 1
     lev = leverage_cap() if leverage is None else leverage
     leverage_room = max(0.0, equity * lev - notional_value(broker, prices, exclude=code))
     leverage_lots = int(leverage_room // per_lot_notional) if per_lot_notional > 0 else 0

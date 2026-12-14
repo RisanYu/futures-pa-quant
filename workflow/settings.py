@@ -39,10 +39,12 @@ PRINCIPAL = 5000.0
 # 绝对底线：固定值，不随亏损下移，也不随盈利上移
 PRINCIPAL_FLOOR = 4900.0
 # 当日风险预算 = 当日本金 × 该比例，且不得超过权益高出底线的部分
-DAILY_RISK_PCT = 0.08
+DAILY_RISK_PCT = 0.12
+# 最小一手：单手续损≤该权益比例时，即使超日预算也允许开1手（无杠杆小账户务实档）
+MIN_LOT_RISK_PCT = 0.10
 PRINCIPAL_PATH = STATE_DIR / "principal.json"
 # 全部持仓名义市值 ÷ 权益 的上限（阶段 A）
-MAX_NOTIONAL_LEVERAGE = 4.0
+MAX_NOTIONAL_LEVERAGE = 5.0
 # 永远保留的现金比例（占权益），新开仓不得动用，跌破则减仓恢复
 CASH_RESERVE_PCT = 0.20
 # 权益达到该值后永久切换到阶段 B：更低杠杆、更小风险预算、底线上移
