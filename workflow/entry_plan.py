@@ -33,7 +33,7 @@ def atr(code: str, period: str = "15", n: int = ENTRY_ATR_N) -> float | None:
     return value if value > 0 else None
 
 
-def refine_plan(code: str, direction: str, entry: float, levels: dict) -> tuple[float | None, float | None, bool, str, dict]:
+def refine_plan(code: str, direction: str, entry: float, levels: dict, allow_no_target: bool = False) -> tuple[float | None, float | None, bool, str, dict]:
     """返回 (止损, 目标, 是否可用, 拒绝原因, 指标)。止损=ATR×倍数且不超过2%上限；目标=方向侧最近合格结构位。"""
     inst = BY_CODE.get(code)
     if inst is None or not entry or entry <= 0:
@@ -65,6 +65,9 @@ def refine_plan(code: str, direction: str, entry: float, levels: dict) -> tuple[
         "止损距离ATR倍数": round(abs(entry - stop) / a, 2),
     }
     if target is None:
+        if allow_no_target:
+            metrics.update(目标金额=None, 盈亏比=None, 目标来源="无(尾巴40天)")
+            return stop, None, True, "", metrics
         return stop, None, False, f"无盈亏比≥{MIN_REWARD_RISK}的结构目标位", metrics
     reward = abs(target - entry) * inst.multiplier
     metrics.update(目标金额=round(reward, 1), 盈亏比=round(reward / risk, 2), 目标来源="阻力位" if sign > 0 else "支撑位")

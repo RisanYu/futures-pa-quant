@@ -31,6 +31,22 @@ def held_bars(pos, now_ts: float) -> int:
     return int(((df["time"] > t0) & (df["time"] + tf <= now_ts)).sum())
 
 
+def tail_exit(pos, now_ts: float) -> bool:
+    """无目标尾巴单持有满 TAIL_EXIT_DAYS 根日线→市价离场（实验最优离场方式）。"""
+    from .settings import TAIL_EXIT_DAYS
+
+    if pos.take_profit is not None or not pos.opened_at:
+        return False
+    df = store.load_candles(pos.symbol, "D1")
+    if df is None or df.empty:
+        return False
+    try:
+        t0 = datetime.fromisoformat(pos.opened_at).timestamp()
+    except ValueError:
+        return False
+    return int((df["time"] > t0).sum()) >= TAIL_EXIT_DAYS
+
+
 def manage(pos, price: float, now_ts: float) -> tuple[float | None, str | None]:
     """返回 (新止损价, 平仓原因)。只收紧止损，从不放宽；开关 OFF 时不做任何事。"""
     if not POSITION_MGMT_ENABLED:

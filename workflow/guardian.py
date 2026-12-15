@@ -94,6 +94,8 @@ def tick() -> list[dict]:
                 reason = "实时止盈"
             elif gap_unsafe(pos.symbol, price, broker.equity(prices)) and _contracts.flat_deadline(datetime.now()):
                 reason = "隔夜缺口保护强制平"
+            elif position_mgmt.tail_exit(pos, datetime.now().timestamp()):
+                reason = "尾巴单40天时间止损"
             if reason is None:
                 continue
             result = broker.order(pos.symbol, 0, price, reason=reason)

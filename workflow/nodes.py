@@ -58,6 +58,7 @@ from .settings import (
     SR_REPO,
     STATE_DIR,
     STOP_DISTANCE_PCT,
+    TAIL_EXIT_DAYS,
     TIMEFRAME,
     UNIVERSE,
 )
@@ -371,8 +372,10 @@ def _screen(state: WorkflowState, direction: str) -> list[dict]:
         from . import ablation
 
         if ablation.effective_role() == "explanation":
-            # LLM 仅解释层：候选来自规则基线+rollout闸门，PA 结论只作解释附件
-            b = ablation.baseline_decision(code, _read(code))
+            # LLM 仅解释层：候选来自规则信号源，PA 结论只作解释附件
+            # 收盘日线用波动率带尾巴源（无目标+40天时间止损）；盘中沿用突破基线
+            daily_mode = "盘中" not in (state.get("pa_mode") or "")
+            b = ablation.baseline_tail(code, _read(code)) if daily_mode else ablation.baseline_decision(code, _read(code))
             decision = {
                 **pa,
                 "direction": b["direction"],
@@ -403,7 +406,9 @@ def _screen(state: WorkflowState, direction: str) -> list[dict]:
         limit_px = decision.get("entry_price") if decision.get("order_type") in ("限价单", "突破单") else None
         # 限价/突破单按入场价校验止损止盈：用当前价会把"入场后才成立"的目标误判为无效而丢掉
         plan_ref = float(limit_px) if limit_px else prices[code]
-        r_stop, r_target, r_ok, r_why, r_metrics = entry_plan.refine_plan(code, direction, plan_ref, _plan_levels(state, code))
+        r_stop, r_target, r_ok, r_why, r_metrics = entry_plan.refine_plan(
+            code, direction, plan_ref, _plan_levels(state, code),
+            allow_no_target="盘中" not in (state.get("pa_mode") or ""))
         if r_ok:
             stop_px, tp_px = r_stop, r_target
         else:
@@ -414,7 +419,8 @@ def _screen(state: WorkflowState, direction: str) -> list[dict]:
             paths = ROLLOUT_PATHS_INTRADAY if "盘中" in (state.get("pa_mode") or "") else ROLLOUT_PATHS_DAILY
             # rollout 的路径分布必须与决策周期一致：盘中候选用日线波动会把紧止损几乎必判打穿
             df = store.load_candles(code, INTRADAY_PERIOD) if "盘中" in (state.get("pa_mode") or "") else None
-            plan = rollout_symbol(code, direction, prices[code], stop_px, tp_px, limit_px, RolloutParams(paths=paths), df=df)
+            plan = rollout_symbol(code, direction, prices[code], stop_px, tp_px, limit_px,
+                                  RolloutParams(paths=paths, horizon=TAIL_EXIT_DAYS if ("盘中" not in (state.get("pa_mode") or "") and tp_px is None) else 10), df=df)
         except Exception as exc:  # noqa: BLE001
             plan = {"error": f"{type(exc).__name__}: {exc}"}
         candidates.append(
@@ -482,9 +488,15 @@ def _reward_gate(broker, code: str, entry: float, stop, target) -> tuple[bool, s
     inst = BY_CODE[code]
     friction = broker.round_trip_cost(code, entry)["amount"]
     metrics = {"来回摩擦": round(friction, 1)}
-    if not isinstance(stop, (int, float)) or not isinstance(target, (int, float)):
-        return False, "缺少止损或目标价，无法验证盈亏比", metrics
+    if not isinstance(stop, (int, float)):
+        return False, "缺少止损价，无法验证风险", metrics
     risk = abs(entry - stop) * inst.multiplier
+    if not isinstance(target, (int, float)):
+        # 尾巴单无固定目标：摩擦不能主导止损风险；离场靠止损+40天时间止损
+        if risk < MIN_TARGET_FRICTION_MULT * friction:
+            return False, f"止损风险 {risk:.0f} 元 < {MIN_TARGET_FRICTION_MULT:g}×摩擦 {friction:.0f} 元", metrics
+        metrics.update(盈亏比=None, 目标金额=None, 风险金额=round(risk, 1))
+        return True, "", metrics
     reward = abs(target - entry) * inst.multiplier
     if risk <= 0:
         return False, "止损价与入场价相同，无法验证盈亏比", metrics
@@ -533,7 +545,7 @@ _PORTFOLIO_SYSTEM = """你是期货模拟盘的交易经理。你会在收盘后
 14. 每个候选附带「路径规划」：基于该品种历史走势采样模拟的结果，给出立即入场、限价入场、放弃三个动作的期望收益、胜率、止损概率和成交率。期望收益为负的动作不要选；「建议」是参考——建议限价就挂 condition 单，建议立即入场就放进 targets；若你有充分理由偏离建议，在 reason 里写明。
 15. 杠杆自选，不是默认满配：每个 target 可带 "leverage"（1=无杠杆，2，或阶段上限）。本金低于「无杠杆线」时系统默认不加杠杆，除非把握极高；置信度一般或 rollout 建议放弃时应选 1（无杠杆）。加杠杆只在把握足、现金充裕时进行——本金少就宁可无杠杆。
 16. 记分卡奖惩：账户附带「记分卡」给出各品种近期战绩分、token 成本与效率。奖励品种（分高）可适度优先与加杠杆；惩罚品种（分低）系统会自动降权/暂停，你不要逆势开仓；token 效率为负时更保守，宁可少交易也别为交易而交易。
-17. 摩擦门槛（程序硬性校验，未过直接拒绝）：候选附带「盈亏比」「目标金额」「摩擦门槛」。目标金额须≥3×来回摩擦且盈亏比≥1.5，止损价与目标价必须都给（缺一个无法验证即被拒）。1:1 盈亏比要 58-64% 胜率才保本，达不到就宁可不下单，也不要做负期望的交易。
+17. 摩擦门槛（程序硬性校验，未过直接拒绝）：候选附带「盈亏比」「目标金额」「摩擦门槛」。目标金额须≥3×来回摩擦且盈亏比≥1.5，止损价与目标价必须都给（缺一个无法验证即被拒）。1:1 盈亏比要 58-64% 胜率才保本，达不到就宁可不下单，也不要做负期望的交易。日线尾巴单例外：可不设目标（靠止损+40天时间止损离场），此时门槛改按止损风险≥3×摩擦校验；不要给尾巴单硬加目标截断利润。
 
 只输出一个 JSON 对象，不要输出其他文字，格式如下：
 {{"targets":[{{"symbol":"品种名","lots":1,"leverage":1,"stop_loss":1234.5,"take_profit":1300.0,"reason":"一句话说明"}}],"pending":[{{"symbol":"品种名","direction":"做多","lots":1,"order_type":"限价单","entry_price":1230.0,"stop_loss":1205.0,"take_profit":1290.0,"reason":"一句话说明"}}],"summary":"对整体决策的简要说明"}}"""
@@ -568,7 +580,9 @@ def _rule_manager(state: WorkflowState, broker, prices: dict, groups: dict) -> d
             entry = float(zones[0]["price"]) if zones and rec == "限价入场" else float(prices[code])
             if (sign > 0 and entry >= prices[code]) or (sign < 0 and entry <= prices[code]):
                 entry = float(prices[code])
-            stop, target, ok, why, _ = entry_plan.refine_plan(code, "long" if sign > 0 else "short", entry, levels)
+            stop, target, ok, why, _ = entry_plan.refine_plan(
+                code, "long" if sign > 0 else "short", entry, levels,
+                allow_no_target="盘中" not in (state.get("pa_mode") or ""))
             if not ok:
                 notes.append(f"{name}:{why}")
                 continue

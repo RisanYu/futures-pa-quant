@@ -6,6 +6,7 @@ LLM 侧来自 nightly_practice 记录。edge = LLM盈亏 - 基线盈亏（同场
 """
 from __future__ import annotations
 
+import numpy as np
 import pandas as pd
 
 from . import review, store
@@ -58,6 +59,35 @@ def baseline_intraday(code: str, hist: pd.DataFrame) -> dict:
     if plan.get("error") or plan.get("建议") == "放弃":
         return {"direction": None, "order_type": "不下单", "reason": "rollout EV 非正"}
     return {"direction": direction, "order_type": "市价单", "stop": stop, "target": target, "reason": "15m突破+趋势+rollout正EV"}
+
+
+def baseline_tail(code: str, hist: pd.DataFrame) -> dict:
+    """日线尾巴信号源：波动率带 + MA20趋势 + ATR止损 + 无固定目标（40天时间止损离场）。
+
+    离线实验最优（e≈0.25，跨种子稳定）；不设目标以保留尾巴，移动止损被证伪故不用。
+    """
+    from .settings import ENTRY_ATR_MULT, STOP_DISTANCE_PCT, VOL_BAND_HIGH, VOL_BAND_LOW
+
+    if len(hist) < 80:
+        return {"direction": None, "order_type": "不下单", "reason": "样本不足"}
+    close = hist["close"]
+    ref = float(close.iloc[-1])
+    h = hist["high"].to_numpy(float)
+    l = hist["low"].to_numpy(float)
+    c = close.to_numpy(float)
+    prev = c[:-1]
+    tr = np.maximum(h[1:] - l[1:], np.maximum(np.abs(h[1:] - prev), np.abs(l[1:] - prev)))
+    atr = float(tr[-14:].mean()) if len(tr) >= 14 else 0.0
+    if atr <= 0 or not (VOL_BAND_LOW <= atr / ref <= VOL_BAND_HIGH):
+        return {"direction": None, "order_type": "不下单", "reason": "波动率带外"}
+    ma20 = float(close.rolling(20).mean().iloc[-1])
+    direction = "long" if ref > ma20 else "short" if ref < ma20 else None
+    if direction is None:
+        return {"direction": None, "order_type": "不下单", "reason": "无趋势"}
+    sign = 1 if direction == "long" else -1
+    stop = ref - sign * min(ENTRY_ATR_MULT * atr, ref * STOP_DISTANCE_PCT)
+    return {"direction": direction, "order_type": "市价单", "stop": stop, "target": None,
+            "reason": f"波动率带{atr / ref:.3f}+MA20趋势+无目标尾巴"}
 
 
 def score_forward(code: str, direction, stop, target, ahead: pd.DataFrame) -> dict:
