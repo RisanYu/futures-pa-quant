@@ -151,7 +151,28 @@ python tests/test_scenarios.py         # 换月跳空+封板 穿过 止损/风�
 - 交易经理提示词可用 `QUANT_PORTFOLIO_PROMPT_FILE` 指向**你自己的版本**覆盖研究预设。
 - **训练产物不开源**：因子检查点 `*.pt`、`strategies/best_*.json`、账户/决策数据均在 `.gitignore` 排除，请自行训练。
 
-## 10. 许可证
+## 10. 本地小模型混合推理（可选，省 token）
+
+日线/筛选类调用交给本地 CPU 小模型，盘中决策与交易经理仍走 DeepSeek；本地服务不在时自动回退，不影响交易链路。
+
+- 模型：Qwen3-4B-Instruct-2507 的 GGUF（Q4_K_M 约 2.5GB）。国内从 ModelScope 镜像 `unsloth/Qwen3-4B-Instruct-2507-GGUF` 下载最快。
+- 运行时：直接用 llama.cpp 官方预编译包 `llama-bXXXX-bin-win-vulkan-x64.zip`（自带 CPU 后端，**无需编译器与 Vulkan SDK**），解压后由 `run_local_llm.py` 以 `-ngl 0` 纯 CPU 启动 `llama-server.exe`，OpenAI 兼容接口。
+- 环境变量：`QUANT_LOCAL_LLM=0` 关闭；`QUANT_LOCAL_LLM_PORT`、`QUANT_LOCAL_LLM_PURPOSES`（默认 `daily,screen`）、`QUANT_LOCAL_LLM_THREADS`（默认4）、`QUANT_LOCAL_LLM_CTX`（默认8192）、`QUANT_LOCAL_MODEL_PATH`、`QUANT_LLAMA_SERVER_EXE`、`QUANT_LOCAL_LLM_MODEL`。
+- 启动：`python run_local_llm.py`（看门狗在模型就绪且端口空闲时也会自启）；冒烟测速与 JSON 合格率：`python smoke_local_llm.py`。
+- 选型实测（Xeon E3-1240 v5 4c/8t + 24GB DDR4-2133，`llama-bench` pp512 / tg128）：
+
+  | 模型 | 预填充 | 生成 | 权重内存 |
+  | --- | --- | --- | --- |
+  | Qwen3-30B-A3B Q4_K_M | 17 t/s | 3.7 t/s | 17.3GB |
+  | Qwen3-4B Q4_K_M | 35 t/s | 3.9 t/s | 2.3GB |
+  | Qwen3-4B Q3_K_M | 31 t/s | 4.5 t/s | 1.9GB |
+
+  MoE 在这台机器上没有速度优势，30B 还会把内存吃满导致整机换页并拖慢交易进程，故实时本地档用 4B。
+- GPU 结论：RX 550 2GB（Polaris）实测 Vulkan offload 28 层 tg **2.99 t/s**，比纯 CPU **4.47 t/s** 更慢——该卡 `fp16 / int dot / matrix cores` 全不支持，量化矩阵乘要反量化成 fp32 再算，外加 PCIe 往返。老卡不必上。
+- 若改用 `llama-cpp-python` 源码编译：需 ≥0.3.9（vendored llama.cpp 才含 `qwen3moe`，0.3.2 会报未知架构）；Windows 无对应 wheel 时用 VS BuildTools + `CMAKE_ARGS=-DGGML_NATIVE=ON -DGGML_CPU=ON` + `--no-build-isolation`，服务端另需 `fastapi uvicorn pydantic-settings sse-starlette starlette-context`；24GB 机器跑 30B 必须关闭权重 repack（`use_extra_bufts=False`），否则权重会被再复制一份到匿名内存。
+- 质量闸门：夜间练习对同一场景同时跑 DeepSeek 与本地（`practice.kind='local'`），`workflow.ablation.local_vs_deepseek()` 给出配对盈亏差，本地不输才放量。
+
+## 11. 许可证
 
 [MIT](LICENSE) + 交易附加免责条款。保留版权与许可声明即可自由使用/修改/分发；**无任何担保，作者不承担实盘亏损与密钥泄露责任**。
 
@@ -160,4 +181,6 @@ python tests/test_scenarios.py         # 换月跳空+封板 穿过 止损/风�
 - akshare 接口改名：`futures_zh_min_sina` / `calendar_trade_date_hist_sina` / `futures_display_main_sina`（本仓库已用新名）。
 - Windows 控制台 GBK 报错：统一加 `-X utf8`。
 - 东财 push2 限流：自动冷却300s，期间走同源兜底，勿反复重试。
+- pip 装 llama-cpp-python 报 MAX_PATH：把 sdist 自己解压到短目录（如 `E:\l\lcp`）再 `pip install <该目录> --no-build-isolation`，或开启 Win32 长路径后重装。
+- 本地服务起不来先看 `state/local_llm.log`：`No module named uvicorn` 是 server 依赖没装；`unrecognized arguments --ctx_size` 是启动参数用了旧名（新版为 `--n_ctx` / `--n_threads`）。
 - 端口占用：dashboard 关闭了 allow_reuse_address，重复启动会提示而非双绑。

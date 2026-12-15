@@ -139,7 +139,7 @@ def main() -> None:
     parser.add_argument("--interval-min", type=float, default=SESSION_INTERVAL_MIN, help="两次工作流之间的间隔分钟数")
     parser.add_argument("--poll-seconds", type=float, default=GUARDIAN_POLL_SECONDS, help="实时风控的检查间隔秒数")
     parser.add_argument("--pa-max", type=int, default=4, help="盘中每次最多分析几个品种")
-    parser.add_argument("--night", action="store_true", help="同时覆盖夜盘 21:00-23:00")
+    parser.add_argument("--night", action=argparse.BooleanOptionalAction, default=True, help="覆盖夜盘 21:00-23:00（默认开启，--no-night 关闭）")
     args = parser.parse_args()
 
     STATE_DIR.mkdir(parents=True, exist_ok=True)

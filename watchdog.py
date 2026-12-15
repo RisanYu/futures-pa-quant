@@ -34,7 +34,7 @@ def running(keyword: str, exclude: str | None = None) -> bool:
     if exclude:
         condition += f" -and $_.CommandLine -notlike '*{exclude}*'"
     query = (
-        "Get-CimInstance Win32_Process -Filter \"Name='python.exe' or Name='pythonw.exe'\" | "
+        "Get-CimInstance Win32_Process -Filter \"Name like 'python%' or Name='llama-server.exe'\" | "
         f"Where-Object {{ {condition} }} | Measure-Object | "
         "Select-Object -ExpandProperty Count"
     )
@@ -116,7 +116,7 @@ def main() -> None:
     from workflow.settings import LOCAL_LLM_ENABLED, LOCAL_MODEL_PATH
     from pathlib import Path as _P
 
-    if LOCAL_LLM_ENABLED and _P(LOCAL_MODEL_PATH).exists() and not running("llama_cpp.server"):
+    if LOCAL_LLM_ENABLED and _P(LOCAL_MODEL_PATH).exists() and not running("llama-server.exe"):
         start_logged(["-u", "-X", "utf8", "run_local_llm.py"], STATE / "local_llm_launch.log")
         started.append("本地推理")
     # 周五收盘后出周度资金曲线报告（检验模拟盘一周经不经得起震荡）
