@@ -5,7 +5,7 @@ import json
 import time
 from datetime import datetime, time as clock
 
-from . import market_data as md, memory, notify
+from . import market_data as md, memory, notify, entry_plan
 from . import contracts as _contracts
 from .broker import account_lock
 from .risk import enforce_caps, floor_equity, gap_unsafe, make_broker, position_limits, rejection_reason, stop_and_target
@@ -125,6 +125,10 @@ def tick() -> list[dict]:
             if broker.position(code) is not None:
                 # 已有持仓，条件单作废
                 events.append({"品种": NAMES[code], "原因": "条件单作废", "说明": "该品种已有持仓", "成交": []})
+                continue
+            # 1m 触发确认：触及入场价但没收回有利一侧就不成交，避免接飞刀；继续等确认或过期
+            if not entry_plan.confirm_entry(code, order["direction"], order["entry_price"]):
+                remaining.append(order)
                 continue
             sign = 1 if order["direction"] == "long" else -1
             stop, target_price = stop_and_target(code, sign, price, order.get("stop_loss"), order.get("take_profit"))

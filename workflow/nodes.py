@@ -8,7 +8,7 @@ from typing import TypedDict
 
 import pandas as pd
 
-from . import market_data as md, memory, notify, pa_bridge, store
+from . import market_data as md, memory, notify, pa_bridge, store, entry_plan
 from . import contracts as _contracts
 from .rollout import RolloutParams, rollout_symbol
 from .broker import account_lock
@@ -384,7 +384,11 @@ def _screen(state: WorkflowState, direction: str) -> list[dict]:
         limit_px = decision.get("entry_price") if decision.get("order_type") in ("限价单", "突破单") else None
         # 限价/突破单按入场价校验止损止盈：用当前价会把"入场后才成立"的目标误判为无效而丢掉
         plan_ref = float(limit_px) if limit_px else prices[code]
-        stop_px, tp_px = _stop_and_target(code, sign, plan_ref, decision.get("stop_loss"), decision.get("take_profit"))
+        r_stop, r_target, r_ok, r_why, r_metrics = entry_plan.refine_plan(code, direction, plan_ref, levels.get(code) or {})
+        if r_ok:
+            stop_px, tp_px = r_stop, r_target
+        else:
+            stop_px, tp_px = _stop_and_target(code, sign, plan_ref, decision.get("stop_loss"), decision.get("take_profit"))
         limits = position_limits(broker, code, plan_ref, plan_ref * (1 - sign * STOP_DISTANCE_PCT), equity, prices)
         gate_ok, gate_reason, gate_metrics = _reward_gate(broker, code, plan_ref, stop_px, tp_px)
         try:
@@ -425,6 +429,7 @@ def _screen(state: WorkflowState, direction: str) -> list[dict]:
                 "盈亏比": gate_metrics.get("盈亏比"),
                 "目标金额": gate_metrics.get("目标金额"),
                 "摩擦门槛": "通过" if gate_ok else gate_reason,
+                "入场精修": r_metrics if r_ok else {"拒绝": r_why},
                 "当前持仓手数": _signed_lots(broker, code),
             }
         )
@@ -612,7 +617,11 @@ def portfolio(state: WorkflowState) -> dict:
             entry_px = prices.get(code)
             if not entry_px:
                 continue
-            gate_ok, gate_why, _ = _reward_gate(broker, code, entry_px, item.get("stop_loss"), item.get("take_profit"))
+            r_stop, r_target, r_ok, r_why, _ = entry_plan.refine_plan(code, "long" if lots > 0 else "short", entry_px, (state.get("levels") or {}).get(code) or {})
+            if not r_ok:
+                gate_rejected.append({"品种": item["symbol"], "类型": "立即入场", "原因": r_why})
+                continue
+            gate_ok, gate_why, _ = _reward_gate(broker, code, entry_px, r_stop, r_target)
             if not gate_ok:
                 gate_rejected.append({"品种": item["symbol"], "类型": "立即入场", "原因": gate_why})
                 continue
@@ -620,8 +629,8 @@ def portfolio(state: WorkflowState) -> dict:
                 {
                     "code": CODES[item["symbol"]],
                     "lots": lots,
-                    "stop_loss": item.get("stop_loss"),
-                    "take_profit": item.get("take_profit"),
+                    "stop_loss": r_stop,
+                    "take_profit": r_target,
                     "leverage": item.get("leverage"),
                     "reason": str(item.get("reason") or ""),
                 }
@@ -641,7 +650,11 @@ def portfolio(state: WorkflowState) -> dict:
                 continue
             if entry <= 0:
                 continue
-            gate_ok, gate_why, _ = _reward_gate(broker, CODES[item["symbol"]], entry, item.get("stop_loss"), item.get("take_profit"))
+            r_stop, r_target, r_ok, r_why, _ = entry_plan.refine_plan(CODES[item["symbol"]], "long" if sign > 0 else "short", entry, (state.get("levels") or {}).get(CODES[item["symbol"]]) or {})
+            if not r_ok:
+                gate_rejected.append({"品种": item["symbol"], "类型": item["order_type"], "原因": r_why})
+                continue
+            gate_ok, gate_why, _ = _reward_gate(broker, CODES[item["symbol"]], entry, r_stop, r_target)
             if not gate_ok:
                 gate_rejected.append({"品种": item["symbol"], "类型": item["order_type"], "原因": gate_why})
                 continue
@@ -652,8 +665,8 @@ def portfolio(state: WorkflowState) -> dict:
                     "lots": lots,
                     "order_type": item["order_type"],
                     "entry_price": entry,
-                    "stop_loss": item.get("stop_loss"),
-                    "take_profit": item.get("take_profit"),
+                    "stop_loss": r_stop,
+                    "take_profit": r_target,
                     "reason": str(item.get("reason") or ""),
                 }
             )

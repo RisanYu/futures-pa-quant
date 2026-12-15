@@ -66,6 +66,11 @@ STOP_DISTANCE_PCT = 0.02
 # 1:1 盈亏比需 58-64% 胜率才保本，实测信号胜率仅 17-54%，故要求目标金额覆盖摩擦并留出盈亏比
 MIN_REWARD_RISK = 1.5
 MIN_TARGET_FRICTION_MULT = 3.0
+# 入场精修（参考架构 B7，锁定常量）：止损按 15m ATR×1.5 缩放并受 STOP_DISTANCE_PCT 上限约束；
+# 目标锚定方向侧 SR 结构位且盈亏比≥MIN_REWARD_RISK；限价/突破单成交前需 1m 触发确认
+ENTRY_ATR_MULT = 1.5
+ENTRY_ATR_N = 14
+ENTRY_CONFIRM_PERIOD = "1"
 # 最大滑点容忍跳数：超过即撤单重挂/放弃，防盘口深度不足吞噬本金
 MAX_SLIPPAGE_TICKS = 2
 # 实盘柜台→本地强制同步间隔秒数（一切以 CTP 柜台为准）
