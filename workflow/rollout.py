@@ -124,8 +124,9 @@ def rollout_symbol(
                 hit_tp = np.zeros(params.paths, dtype=bool)
             exit_price[hit_stop] = stop_px - sign * tick
             outcome[hit_stop] = "stop"
-            exit_price[hit_tp] = tp - sign * tick
-            outcome[hit_tp] = "target"
+            if tp is not None:
+                exit_price[hit_tp] = tp - sign * tick
+                outcome[hit_tp] = "target"
             active &= ~(hit_stop | hit_tp)
         exit_price[active] = path_close[active, -1] - sign * tick
         pnl = sign * (exit_price - entry) * mult - cost

@@ -46,6 +46,8 @@ from .settings import (
     MAX_LOTS,
     NO_LEV_BELOW_EQUITY,
     MAX_NOTIONAL_LEVERAGE,
+    MIN_REWARD_RISK,
+    MIN_TARGET_FRICTION_MULT,
     PAPER_ACCOUNT_PATH,
     PENDING_ORDERS_PATH,
     PENDING_TTL_MIN,
@@ -378,13 +380,18 @@ def _screen(state: WorkflowState, direction: str) -> list[dict]:
         max_age = 20 if "盘中" in (state.get("pa_mode") or "") else 60 * 26
         if age_min is not None and age_min > max_age:
             continue
-        limits = position_limits(broker, code, prices[code], prices[code] * (1 - STOP_DISTANCE_PCT), equity, prices)
         sign = 1 if direction == "long" else -1
-        stop_px, tp_px = _stop_and_target(code, sign, prices[code], decision.get("stop_loss"), decision.get("take_profit"))
         limit_px = decision.get("entry_price") if decision.get("order_type") in ("限价单", "突破单") else None
+        # 限价/突破单按入场价校验止损止盈：用当前价会把"入场后才成立"的目标误判为无效而丢掉
+        plan_ref = float(limit_px) if limit_px else prices[code]
+        stop_px, tp_px = _stop_and_target(code, sign, plan_ref, decision.get("stop_loss"), decision.get("take_profit"))
+        limits = position_limits(broker, code, plan_ref, plan_ref * (1 - sign * STOP_DISTANCE_PCT), equity, prices)
+        gate_ok, gate_reason, gate_metrics = _reward_gate(broker, code, plan_ref, stop_px, tp_px)
         try:
             paths = ROLLOUT_PATHS_INTRADAY if "盘中" in (state.get("pa_mode") or "") else ROLLOUT_PATHS_DAILY
-            plan = rollout_symbol(code, direction, prices[code], stop_px, tp_px, limit_px, RolloutParams(paths=paths))
+            # rollout 的路径分布必须与决策周期一致：盘中候选用日线波动会把紧止损几乎必判打穿
+            df = store.load_candles(code, INTRADAY_PERIOD) if "盘中" in (state.get("pa_mode") or "") else None
+            plan = rollout_symbol(code, direction, prices[code], stop_px, tp_px, limit_px, RolloutParams(paths=paths), df=df)
         except Exception as exc:  # noqa: BLE001
             plan = {"error": f"{type(exc).__name__}: {exc}"}
         candidates.append(
@@ -415,6 +422,9 @@ def _screen(state: WorkflowState, direction: str) -> list[dict]:
                 "风控可开手数": limits["max_lots"],
                 "风控说明": limits["reason"],
                 "来回摩擦成本": _friction_labels(broker.round_trip_cost(code, prices[code])),
+                "盈亏比": gate_metrics.get("盈亏比"),
+                "目标金额": gate_metrics.get("目标金额"),
+                "摩擦门槛": "通过" if gate_ok else gate_reason,
                 "当前持仓手数": _signed_lots(broker, code),
             }
         )
@@ -441,6 +451,26 @@ def _friction_with_token(broker) -> dict:
 
 def _friction_labels(cost: dict) -> dict:
     return {"手续费": cost["fee"], "滑点": cost["slippage"], "合计": cost["amount"], "占价格%": cost["pct_of_price"]}
+
+
+def _reward_gate(broker, code: str, entry: float, stop, target) -> tuple[bool, str, dict]:
+    """摩擦感知门槛：盈亏比≥MIN_REWARD_RISK 且目标金额≥MIN_TARGET_FRICTION_MULT×来回摩擦。"""
+    inst = BY_CODE[code]
+    friction = broker.round_trip_cost(code, entry)["amount"]
+    metrics = {"来回摩擦": round(friction, 1)}
+    if not isinstance(stop, (int, float)) or not isinstance(target, (int, float)):
+        return False, "缺少止损或目标价，无法验证盈亏比", metrics
+    risk = abs(entry - stop) * inst.multiplier
+    reward = abs(target - entry) * inst.multiplier
+    if risk <= 0:
+        return False, "止损价与入场价相同，无法验证盈亏比", metrics
+    rr = reward / risk
+    metrics.update(盈亏比=round(rr, 2), 目标金额=round(reward, 1), 风险金额=round(risk, 1))
+    if rr < MIN_REWARD_RISK:
+        return False, f"盈亏比 {rr:.2f} < {MIN_REWARD_RISK}", metrics
+    if reward < MIN_TARGET_FRICTION_MULT * friction:
+        return False, f"目标 {reward:.0f} 元 < {MIN_TARGET_FRICTION_MULT:g}×摩擦 {friction:.0f} 元", metrics
+    return True, "", metrics
 
 
 def long_screen(state: WorkflowState) -> dict:
@@ -473,6 +503,7 @@ _PORTFOLIO_SYSTEM = """你是期货模拟盘的交易经理。你会在收盘后
 14. 每个候选附带「路径规划」：基于该品种历史走势采样模拟的结果，给出立即入场、限价入场、放弃三个动作的期望收益、胜率、止损概率和成交率。期望收益为负的动作不要选；「建议」是参考——建议限价就挂 condition 单，建议立即入场就放进 targets；若你有充分理由偏离建议，在 reason 里写明。
 15. 杠杆自选，不是默认满配：每个 target 可带 "leverage"（1=无杠杆，2，或阶段上限）。本金低于「无杠杆线」时系统默认不加杠杆，除非把握极高；置信度一般或 rollout 建议放弃时应选 1（无杠杆）。加杠杆只在把握足、现金充裕时进行——本金少就宁可无杠杆。
 16. 记分卡奖惩：账户附带「记分卡」给出各品种近期战绩分、token 成本与效率。奖励品种（分高）可适度优先与加杠杆；惩罚品种（分低）系统会自动降权/暂停，你不要逆势开仓；token 效率为负时更保守，宁可少交易也别为交易而交易。
+17. 摩擦门槛（程序硬性校验，未过直接拒绝）：候选附带「盈亏比」「目标金额」「摩擦门槛」。目标金额须≥3×来回摩擦且盈亏比≥1.5，止损价与目标价必须都给（缺一个无法验证即被拒）。1:1 盈亏比要 58-64% 胜率才保本，达不到就宁可不下单，也不要做负期望的交易。
 
 只输出一个 JSON 对象，不要输出其他文字，格式如下：
 {{"targets":[{{"symbol":"品种名","lots":1,"leverage":1,"stop_loss":1234.5,"take_profit":1300.0,"reason":"一句话说明"}}],"pending":[{{"symbol":"品种名","direction":"做多","lots":1,"order_type":"限价单","entry_price":1230.0,"stop_loss":1205.0,"take_profit":1290.0,"reason":"一句话说明"}}],"summary":"对整体决策的简要说明"}}"""
@@ -562,6 +593,7 @@ def portfolio(state: WorkflowState) -> dict:
     parsed = _parse_json(text if isinstance(text, str) else str(text))
     targets = []
     pending = []
+    gate_rejected = []
     if parsed is None:
         return halt_plan("交易经理的输出不是有效 JSON，本轮不调整持仓")
     else:
@@ -575,6 +607,14 @@ def portfolio(state: WorkflowState) -> dict:
                 continue
             # 方向必须与候选清单一致，避免把做多候选做成空单
             if lots == 0 or (1 if lots > 0 else -1) not in allowed.get(item["symbol"], set()):
+                continue
+            code = CODES[item["symbol"]]
+            entry_px = prices.get(code)
+            if not entry_px:
+                continue
+            gate_ok, gate_why, _ = _reward_gate(broker, code, entry_px, item.get("stop_loss"), item.get("take_profit"))
+            if not gate_ok:
+                gate_rejected.append({"品种": item["symbol"], "类型": "立即入场", "原因": gate_why})
                 continue
             targets.append(
                 {
@@ -601,6 +641,10 @@ def portfolio(state: WorkflowState) -> dict:
                 continue
             if entry <= 0:
                 continue
+            gate_ok, gate_why, _ = _reward_gate(broker, CODES[item["symbol"]], entry, item.get("stop_loss"), item.get("take_profit"))
+            if not gate_ok:
+                gate_rejected.append({"品种": item["symbol"], "类型": item["order_type"], "原因": gate_why})
+                continue
             pending.append(
                 {
                     "code": CODES[item["symbol"]],
@@ -618,6 +662,7 @@ def portfolio(state: WorkflowState) -> dict:
             "targets": targets,
             "pending": pending,
             "summary": summary,
+            "门槛拒绝": gate_rejected,
             "usage": {
                 "input_tokens": int(usage.get("input_tokens") or 0),
                 "output_tokens": int(usage.get("output_tokens") or 0),
