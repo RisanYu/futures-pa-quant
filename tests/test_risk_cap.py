@@ -34,10 +34,17 @@ def hist_pull():
 
 
 def main():
-    b = make_broker()
+    real = make_broker()
+    from types import SimpleNamespace
+    b = SimpleNamespace(positions=[], cash=real.cash, instruments=real.instruments,
+                        max_lots=real.max_lots, equity=real.equity,
+                        round_trip_cost=real.round_trip_cost, required_margin=real.required_margin)
     lim = position_limits(b, "fg", 856.0, 856.0 - 17.1, 5502.0, {})
     check("5502权益 fg风险342>帽110 拒绝", lim["max_lots"] == 0 and "需权益" in lim["reason"])
-    lim2 = position_limits(b, "fg", 856.0, 856.0 - 17.1, 20000.0, {})
+    b2 = SimpleNamespace(positions=[], cash=16000.0, instruments=real.instruments,
+                         max_lots=real.max_lots, equity=real.equity,
+                         round_trip_cost=real.round_trip_cost, required_margin=real.required_margin)
+    lim2 = position_limits(b2, "fg", 856.0, 856.0 - 17.1, 20000.0, {})
     check("20000权益 帽400>=342 放行1手", lim2["max_lots"] >= 1)
 
     df = hist_pull()

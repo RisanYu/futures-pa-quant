@@ -44,7 +44,7 @@ def main():
              mock.patch.object(store, "sync_fills", return_value=0):
             parallel.clear_live_halt()
             state = {"prices": {"fg": 860.0}}
-            orders = [{"品种": "玻璃", "目标手数": 3, "状态": "ok", "止损价": 843.0, "止盈价": 894.0, "原因": "t"}]
+            orders = [{"品种": "玻璃", "目标手数": 3, "状态": "ok", "止损价": 856.0, "止盈价": 894.0, "原因": "t"}]
             r = parallel.mirror_live(state, orders)
             check("证据未全满实盘限1手", r["orders"] and r["orders"][0]["target"] == LIVE_MAX_LOTS_PRE_PROOF, str(r))
             # 一键停实盘 → 跳过，模拟盘订单不受影响
