@@ -113,7 +113,7 @@ def audit_data(day: str):
                 warn(f"{code} {tf} 无K线")
                 continue
             age = now - float(df["time"].iloc[-1])
-            if age > max_age and _contracts.active_sessions(code, datetime.now()):
+            if age > max_age and _contracts.in_session(code, datetime.now()):
                 warn(f"{code} {tf} 最新K线已 {age / 60:.0f} 分钟前（交易时段内断流）")
             dup = df["time"].duplicated().sum()
             if dup:

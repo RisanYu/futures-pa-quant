@@ -16,6 +16,7 @@ from .settings import (
     MAX_MARGIN_PER_LOT,
     MAX_NOTIONAL_LEVERAGE,
     MIN_LOT_RISK_PCT,
+    PER_TRADE_RISK_CAP_PCT,
     NO_LEV_BELOW_EQUITY,
     PAPER_ACCOUNT_PATH,
     PER_TRADE_LOSS_CAP_PCT,
@@ -154,10 +155,12 @@ def position_limits(broker: PaperBroker, code: str, price: float, stop, equity: 
     per_lot_notional = price * inst.multiplier
     per_lot_margin = price * inst.margin_rate * inst.multiplier + inst.fee_per_lot
 
-    risk_room = max(0.0, risk_budget(equity, floor, principal) - open_risk(broker, prices, exclude=code))
+    # 单笔风险帽：每笔风险不得超过权益×有效帽（帽=min(12%墙, 2%单笔帽)），先于预算/名义/保证金
+    wall = equity * min(MIN_LOT_RISK_PCT, PER_TRADE_RISK_CAP_PCT)
+    risk_room = max(0.0, min(risk_budget(equity, floor, principal) - open_risk(broker, prices, exclude=code), wall))
     risk_lots = int(risk_room // per_lot_risk) if per_lot_risk > 0 else 0
-    # 最小一手：单手续损≤权益×MIN_LOT_RISK_PCT 时至少允许1手
-    if risk_lots == 0 and per_lot_risk > 0 and per_lot_risk <= equity * MIN_LOT_RISK_PCT:
+    # 最小一手：单手续损≤有效风险帽 时至少允许1手
+    if risk_lots == 0 and per_lot_risk > 0 and per_lot_risk <= wall:
         risk_lots = 1
     lev = leverage_cap() if leverage is None else leverage
     leverage_room = max(0.0, equity * lev - notional_value(broker, prices, exclude=code))
@@ -170,17 +173,17 @@ def position_limits(broker: PaperBroker, code: str, price: float, stop, equity: 
 
     per_lot_gap = per_lot_notional * limit_pct(code)
     max_lots = max(0, min(risk_lots, leverage_lots, margin_lots, MAX_LOTS))
-    # 风险墙优先于名义墙：单手续损≤权益×MIN_LOT_RISK_PCT 且保证金够时，至少允许1手（仅限1手）
-    rescued = max_lots == 0 and per_lot_risk > 0 and margin_lots >= 1 and per_lot_risk <= equity * MIN_LOT_RISK_PCT
+    # 风险墙优先于名义墙：单手续损≤有效风险帽 且保证金够时，至少允许1手（仅限1手）
+    rescued = max_lots == 0 and per_lot_risk > 0 and margin_lots >= 1 and per_lot_risk <= wall
     if rescued:
         max_lots = 1
 
     if rescued:
-        reasons = [f"风险墙放行1手：单手续损 {per_lot_risk:.0f} 元 ≤ 权益{MIN_LOT_RISK_PCT:.0%}（{equity * MIN_LOT_RISK_PCT:.0f} 元）且保证金够；名义/预算额度不足一手，故仅限1手"]
+        reasons = [f"风险墙放行1手：单手续损 {per_lot_risk:.0f} 元 ≤ 有效帽 {wall:.0f} 元且保证金够；名义/预算额度不足一手，故仅限1手"]
     else:
         reasons = []
         if risk_lots <= 0:
-            reasons.append(f"风险预算不足：可亏额度 {risk_room:.0f} 元，一手止损需 {per_lot_risk:.0f} 元")
+            reasons.append(f"风险预算/单笔帽不足：可亏额度 {risk_room:.0f} 元、单笔帽 {wall:.0f} 元，一手止损需 {per_lot_risk:.0f} 元（需权益≥{per_lot_risk / min(MIN_LOT_RISK_PCT, PER_TRADE_RISK_CAP_PCT):.0f}）")
         if leverage_lots <= 0:
             reasons.append(f"总杠杆 {lev:g} 倍不足一手：一手名义 {per_lot_notional:.0f} 元，可用额度 {leverage_room:.0f} 元")
         if margin_lots <= 0:

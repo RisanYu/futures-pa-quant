@@ -376,6 +376,8 @@ def _screen(state: WorkflowState, direction: str) -> list[dict]:
             # 收盘日线用波动率带尾巴源（无目标+40天时间止损）；盘中沿用突破基线
             daily_mode = "盘中" not in (state.get("pa_mode") or "")
             b = ablation.baseline_tail(code, _read(code)) if daily_mode else ablation.baseline_decision(code, _read(code))
+            if daily_mode and not b.get("direction"):
+                b = ablation.reentry_signal(code, _read(code), equity) or b
             decision = {
                 **pa,
                 "direction": b["direction"],

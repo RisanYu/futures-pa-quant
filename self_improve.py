@@ -33,6 +33,7 @@ SUITES = [
     ("position_mgmt", [PYTHON, "-u", "-X", "utf8", "tests/test_position_mgmt.py"]),
     ("manager_fallback", [PYTHON, "-u", "-X", "utf8", "tests/test_manager_fallback.py"]),
     ("tail_source", [PYTHON, "-u", "-X", "utf8", "tests/test_tail_source.py"]),
+    ("risk_cap", [PYTHON, "-u", "-X", "utf8", "tests/test_risk_cap.py"]),
     ("audit", [PYTHON, "-u", "-X", "utf8", "decision_audit.py"]),
     ("profit_evidence", [PYTHON, "-u", "-X", "utf8", "profit_evidence.py"]),
 ]

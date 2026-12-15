@@ -90,6 +90,49 @@ def baseline_tail(code: str, hist: pd.DataFrame) -> dict:
             "reason": f"波动率带{atr / ref:.3f}+MA20趋势+无目标尾巴"}
 
 
+def reentry_signal(code: str, hist: pd.DataFrame, equity: float) -> dict | None:
+    """止损后趋势未坏+回踩MA20再入场（离线 e=0.281，人工批准采纳）。状态less：从成交流水读上次止损。"""
+    from datetime import datetime
+
+    from .settings import REENTRY_ENABLED, VOL_BAND_HIGH, VOL_BAND_LOW
+
+    if not REENTRY_ENABLED or len(hist) < 80:
+        return None
+    last = store.query("SELECT time,action,reason FROM fills WHERE code=? AND action LIKE 'close_%' ORDER BY time DESC LIMIT 1", (code,))
+    if not last:
+        return None
+    f = last[0]
+    if "止损" not in (f["reason"] or ""):
+        return None
+    try:
+        age = (datetime.now() - datetime.fromisoformat(f["time"])).days
+    except ValueError:
+        return None
+    if age > 40:
+        return None
+    sign = 1 if f["action"] == "close_long" else -1
+    close = hist["close"]
+    ref = float(close.iloc[-1])
+    h = hist["high"].to_numpy(float)
+    l = hist["low"].to_numpy(float)
+    c = close.to_numpy(float)
+    prev = c[:-1]
+    tr = np.maximum(h[1:] - l[1:], np.maximum(np.abs(h[1:] - prev), np.abs(l[1:] - prev)))
+    atr = float(tr[-14:].mean()) if len(tr) >= 14 else 0.0
+    if atr <= 0 or not (VOL_BAND_LOW <= atr / ref <= VOL_BAND_HIGH):
+        return None
+    ma20 = float(close.rolling(20).mean().iloc[-1])
+    trend = 1 if ref > ma20 else -1 if ref < ma20 else 0
+    if trend != sign:
+        return None
+    pull = (l[-1] <= ma20 and ref > ma20) if sign > 0 else (h[-1] >= ma20 and ref < ma20)
+    if not pull:
+        return None
+    stop = ref - sign * min(1.5 * atr, 0.02 * ref)
+    return {"direction": "long" if sign > 0 else "short", "order_type": "市价单", "stop": stop,
+            "target": None, "reason": "止损后趋势未坏+回踩MA20再入场"}
+
+
 def score_forward(code: str, direction, stop, target, ahead: pd.DataFrame) -> dict:
     inst = BY_CODE[code]
     if not direction or ahead.empty:

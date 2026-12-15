@@ -75,6 +75,9 @@ ENTRY_CONFIRM_PERIOD = "1"
 VOL_BAND_LOW = 0.002        # ATR/价 下限：太死的水不做
 VOL_BAND_HIGH = 0.012       # 上限：太疯的水不做
 TAIL_EXIT_DAYS = 40         # 无目标尾巴单持有上限（日线根数），到点市价离场
+# 单笔风险帽（人工批准 2026-12-15）：替代12%风险墙放行；连亏承受力优先于频率
+PER_TRADE_RISK_CAP_PCT = 0.02
+REENTRY_ENABLED = True      # 止损后趋势未坏+回踩MA20再入场（离线 e=0.281）
 # 持仓管理（B8，锁定常量）：默认OFF，离线配对≥30对证明有效后人工 promote（单向）
 POSITION_MGMT_ENABLED = False
 TIME_EXIT_BARS = 0          # 0=暂停：日线信号与2h时间止损周期错配会砍赢家；待盘中信号源证明后启用8
