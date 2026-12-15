@@ -36,7 +36,8 @@ def main():
                  "target": prices["fg"] * 1.03, "reason": "测试基线"}
     try:
         role_path.write_text(json.dumps({"role": "explanation"}), encoding="utf-8")
-        with mock.patch.object(ablation, "baseline_decision", return_value=fake_base):
+        with mock.patch.object(ablation, "baseline_decision", return_value=fake_base), \
+             mock.patch.object(ablation, "baseline_tail", return_value={**fake_base, "target": None}):
             cands = nodes._screen(state, "long")
         check("explanation: PA观望仍出基线候选", any(c["品种"] == "玻璃" for c in cands), f"n={len(cands)}")
         check("explanation: 候选标注基线+LLM解释", any("基线" in (c.get("分析师理由") or "") for c in cands))
