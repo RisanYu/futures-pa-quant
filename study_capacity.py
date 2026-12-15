@@ -1,0 +1,138 @@
+"""容量与期望研究（只读）：B8 持仓管理配对A/B + 日均分布 + 权益/风险档容量与击穿概率。
+
+输入为 practice 表里已有计划（entry/stop/target/scenario_ts），用其后真实K线逐根重放：
+  baseline = 固定止损/止盈/超时；managed = 加时间止损+ATR移动止损（ATR只用当时已走过的K线，无 lookahead）。
+输出：配对期望差、日均净利分布（含净≥500占比）、e×预算容量表、不同日风险档的击穿概率。
+用法：python study_capacity.py [--horizon 16]
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import random
+from datetime import datetime
+
+import numpy as np
+
+from workflow import store
+from workflow.risk import BY_CODE
+from workflow.settings import STATE_DIR
+
+FLOOR = 4900.0
+
+
+def prefix_atr(h, l, c, n=14):
+    if len(c) < n + 1:
+        return None
+    prev = c[:-1]
+    tr = np.maximum(h[1:] - l[1:], np.maximum(np.abs(h[1:] - prev), np.abs(l[1:] - prev)))
+    v = float(tr[-n:].mean())
+    return v if v > 0 else None
+
+
+def replay(bars, sign, entry, stop, target, mult, cost, manage, tick):
+    h = np.array([b[1] for b in bars]); l = np.array([b[2] for b in bars]); c = np.array([b[3] for b in bars])
+    risk0 = abs(entry - stop) * mult if stop else None
+    cur_stop = stop
+    for t in range(len(bars)):
+        o, hi, lo, cl = bars[t]
+        if cur_stop is not None and ((lo <= cur_stop) if sign > 0 else (hi >= cur_stop)):
+            px = o if (o < cur_stop if sign > 0 else o > cur_stop) else cur_stop
+            return sign * (px - entry) * mult - cost, "stop", t + 1
+        if target is not None and ((hi >= target) if sign > 0 else (lo <= target)):
+            px = o if (o > target if sign > 0 else o < target) else target
+            return sign * (px - entry) * mult - cost, "target", t + 1
+        if manage:
+            unreal = sign * (cl - entry) * mult
+            if t + 1 >= 8 and unreal <= 0:
+                return unreal - cost, "time", t + 1
+            if risk0 and unreal >= risk0:
+                a = prefix_atr(h[:t + 1], l[:t + 1], c[:t + 1])
+                if a:
+                    trail = cl - sign * 1.5 * a
+                    be = entry + sign * 2 * tick
+                    cand = max(trail, be) if sign > 0 else min(trail, be)
+                    if cur_stop is None or sign * (cand - cur_stop) > 0:
+                        cur_stop = cand
+    return sign * (c[-1] - entry) * mult - cost, "timeout", len(bars)
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--horizon", type=int, default=16)
+    args = ap.parse_args()
+    rows = store.query("SELECT * FROM practice WHERE direction IS NOT NULL AND entry IS NOT NULL AND stop IS NOT NULL ORDER BY id")
+    pairs = []
+    cache = {}
+    for r in rows:
+        inst = BY_CODE.get(r["code"])
+        if inst is None:
+            continue
+        key = (r["code"], r["tf"])
+        if key not in cache:
+            cache[key] = store.load_candles(*key)
+        df = cache[key]
+        if df is None or df.empty:
+            continue
+        ahead = df[df["time"] > r["scenario_ts"]].head(args.horizon)
+        if len(ahead) < 4:
+            continue
+        bars = [(float(x.open), float(x.high), float(x.low), float(x.close)) for x in ahead.itertuples()]
+        sign = 1 if r["direction"] == "long" else -1
+        cost = 2 * (inst.fee_per_lot + inst.price_tick * inst.multiplier)
+        b = replay(bars, sign, float(r["entry"]), float(r["stop"]), float(r["target"]) if r["target"] else None, inst.multiplier, cost, False, inst.price_tick)
+        m = replay(bars, sign, float(r["entry"]), float(r["stop"]), float(r["target"]) if r["target"] else None, inst.multiplier, cost, True, inst.price_tick)
+        pairs.append({"code": r["code"], "day": datetime.fromtimestamp(r["scenario_ts"]).strftime("%Y-%m-%d"),
+                      "risk": abs(float(r["entry"]) - float(r["stop"])) * inst.multiplier,
+                      "base": b[0], "mgmt": m[0], "base_kind": b[1], "mgmt_kind": m[1]})
+    print(f"=== 容量研究：配对 {len(pairs)} 组 ===")
+    if len(pairs) < 30:
+        print(f"[WARN] 配对不足30（{len(pairs)}），B8 结论待夜间练习积累；以下容量表为解析式")
+    if pairs:
+        d = np.array([p["mgmt"] - p["base"] for p in pairs])
+        mb = np.mean([p["base"] for p in pairs]); mm = np.mean([p["mgmt"] for p in pairs])
+        print(f"baseline 均盈亏 {mb:.1f} / managed 均盈亏 {mm:.1f} / 配对差均值 {d.mean():.1f}（中位 {np.median(d):.1f}）")
+        print(f"managed 胜率 {np.mean([p['mgmt'] > 0 for p in pairs]) * 100:.1f}% / 出场分布 "
+              f"{ {k: sum(1 for p in pairs if p['mgmt_kind'] == k) for k in ('stop', 'target', 'time', 'timeout')} }")
+        days = {}
+        for p in pairs:
+            days.setdefault(p["day"], []).append(p["mgmt"])
+        dn = np.array([sum(v) for v in days.values()])
+        print(f"日均净利 {dn.mean():.1f} / 中位 {np.median(dn):.1f} / 净≥500占比 {np.mean(dn >= 500) * 100:.1f}%（{len(dn)} 天）")
+        e = mm / np.mean([p["risk"] for p in pairs]) if np.mean([p["risk"] for p in pairs]) else 0
+    else:
+        e = None
+    print("--- 容量表：日均期望 = e × min(12%×权益, 权益-4900) − 摩擦(按3笔×30元) ---")
+    for ee in ([e] if e is not None else []) + [0.35, 0.6, 1.0]:
+        line = []
+        for E in (5502, 10000, 15000, 20000):
+            budget = min(0.12 * E, E - FLOOR)
+            line.append(f"E{E}:{ee * budget - 90:.0f}")
+        tag = "实测e" if ee == e else "假设e"
+        print(f"{tag}={ee:.2f} -> " + " ".join(line))
+    print("--- 击穿概率（蒙特卡洛，日风险档 f×权益，经验分布缺失时用 e=0.35/rr2/p45% 合成） ---")
+    rng = random.Random(7)
+    for f in (0.12, 0.20, 0.30):
+        for E in (5502, 15000):
+            ruin20 = ruin60 = 0
+            for _ in range(2000):
+                eq = E
+                hit20 = hit60 = False
+                for day in range(60):
+                    n = 3
+                    r = f * E / n
+                    pnl = sum((2 * r if rng.random() < 0.45 else -r) - 30 for _ in range(n))
+                    eq += pnl
+                    if eq <= FLOOR:
+                        hit60 = True
+                        if day < 20:
+                            hit20 = True
+                        break
+                ruin20 += hit20
+                ruin60 += hit60
+            print(f"f={f:.0%} E={E}: P(20天内击穿)={ruin20 / 2000:.1%} P(60天内)={ruin60 / 2000:.1%}")
+    (STATE_DIR / "capacity_study.json").write_text(json.dumps({"pairs": len(pairs), "e": e}, ensure_ascii=False), encoding="utf-8")
+
+
+if __name__ == "__main__":
+    main()

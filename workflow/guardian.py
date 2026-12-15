@@ -5,7 +5,7 @@ import json
 import time
 from datetime import datetime, time as clock
 
-from . import market_data as md, memory, notify, entry_plan
+from . import market_data as md, memory, notify, entry_plan, position_mgmt
 from . import contracts as _contracts
 from .broker import account_lock
 from .risk import enforce_caps, floor_equity, gap_unsafe, make_broker, position_limits, rejection_reason, stop_and_target
@@ -85,7 +85,9 @@ def tick() -> list[dict]:
             if price is None:
                 continue
             sign = 1 if pos.direction == "long" else -1
-            reason = None
+            new_stop, reason = position_mgmt.manage(pos, price, datetime.now().timestamp())
+            if new_stop is not None:
+                broker.order(pos.symbol, sign * pos.volume, price, new_stop, pos.take_profit, "移动止损上移")
             if pos.stop_loss is not None and sign * (pos.stop_loss - price) >= 0:
                 reason = "实时止损"
             elif pos.take_profit is not None and sign * (price - pos.take_profit) >= 0:

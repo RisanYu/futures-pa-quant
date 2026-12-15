@@ -71,6 +71,11 @@ MIN_TARGET_FRICTION_MULT = 3.0
 ENTRY_ATR_MULT = 1.5
 ENTRY_ATR_N = 14
 ENTRY_CONFIRM_PERIOD = "1"
+# 持仓管理（B8，锁定常量）：默认OFF，离线配对≥30对证明有效后人工 promote（单向）
+POSITION_MGMT_ENABLED = False
+TIME_EXIT_BARS = 8          # 持仓8根15m（2小时）仍无浮盈→时间止损
+TRAIL_TRIGGER_R = 1.0       # 浮盈达1×初始风险后启动移动止损
+TRAIL_ATR_MULT = 1.5        # 移动止损跟在价格后1.5×ATR，且不低于保本+2tick
 # 最大滑点容忍跳数：超过即撤单重挂/放弃，防盘口深度不足吞噬本金
 MAX_SLIPPAGE_TICKS = 2
 # 实盘柜台→本地强制同步间隔秒数（一切以 CTP 柜台为准）

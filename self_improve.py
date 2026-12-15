@@ -19,7 +19,7 @@ SUITES = [
     ("compile", [PYTHON, "-X", "utf8", "-m", "py_compile",
                  "workflow/nodes.py", "workflow/risk.py", "workflow/executor.py", "workflow/guardian.py",
                  "workflow/integrity.py", "workflow/store.py", "workflow/sources.py", "workflow/contracts.py",
-                 "workflow/ablation.py", "workflow/rollout.py", "workflow/entry_plan.py", "run_workflow.py", "run_guardian.py", "watchdog.py"]),
+                 "workflow/ablation.py", "workflow/rollout.py", "workflow/entry_plan.py", "workflow/position_mgmt.py", "run_workflow.py", "run_guardian.py", "watchdog.py"]),
     ("executor", [PYTHON, "-u", "-X", "utf8", "tests/test_executor.py"]),
     ("state_machine", [PYTHON, "-u", "-X", "utf8", "tests/test_state_machine.py"]),
     ("fault_injection", [PYTHON, "-u", "-X", "utf8", "tests/test_fault_injection.py"]),
@@ -30,6 +30,7 @@ SUITES = [
     ("scorecard", [PYTHON, "-u", "-X", "utf8", "tests/test_scorecard.py"]),
     ("governor", [PYTHON, "-u", "-X", "utf8", "tests/test_governor.py"]),
     ("entry_plan", [PYTHON, "-u", "-X", "utf8", "tests/test_entry_plan.py"]),
+    ("position_mgmt", [PYTHON, "-u", "-X", "utf8", "tests/test_position_mgmt.py"]),
     ("audit", [PYTHON, "-u", "-X", "utf8", "decision_audit.py"]),
 ]
 
