@@ -59,6 +59,11 @@
   <section class="stats" id="stats"></section>
 
   <section class="glass table-card" style="margin-bottom:16px">
+    <h2>AI 练习热力图 <span class="muted" style="font-weight:400;font-size:12px">（品种 × 星期胜率，来自夜间 AI 练习）</span></h2>
+    <div id="heat"><div class="empty">暂无数据，夜间 AI 练习启用后生成。</div></div>
+  </section>
+
+  <section class="glass table-card" style="margin-bottom:16px">
     <h2>真实成交 <span class="muted" style="font-weight:400;font-size:12px">（与实时盈亏同源：成交流水配对；下表"假设盈亏"为反事实模拟，不计入实时）</span></h2>
     <table>
       <thead><tr>
@@ -67,11 +72,6 @@
       <tbody id="realRows"></tbody>
     </table>
     <div class="empty" id="realEmpty" hidden>暂无真实平仓记录。</div>
-  </section>
-
-  <section class="glass table-card" style="margin-bottom:16px">
-    <h2>AI 练习热力图 <span class="muted" style="font-weight:400;font-size:12px">（品种 × 星期胜率，来自夜间 AI 练习）</span></h2>
-    <div id="heat"><div class="empty">暂无数据，夜间 AI 练习启用后生成。</div></div>
   </section>
 
   <section class="glass table-card">
@@ -92,7 +92,8 @@ const fmt = (v, d=1) => v == null ? "—" : (v>0?"+":"") + Number(v).toFixed(d);
 const moneyCls = v => v == null ? "muted" : v > 0 ? "bad" : v < 0 ? "good" : "muted";
 const verdictCls = v => ({
   "盈利":"bad", "亏损":"good", "躲过亏损":"good", "错过盈利":"bad",
-  "后续平静":"good", "后续有大行情":"warn", "持仓中":"muted", "跳过持平":"muted", "未执行":"muted"
+  "后续平静":"good", "后续有大行情":"warn", "候选被跳过·后有大行情":"warn", "PA不下单·后有大行情":"warn",
+  "持仓中":"muted", "跳过持平":"muted", "未执行":"muted"
 }[v] || "muted");
 
 function card(k, v, d) {

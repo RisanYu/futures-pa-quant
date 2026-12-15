@@ -130,7 +130,10 @@ def evaluate(row: dict, cache: dict | None = None) -> dict:
     elif out["candidate"] and out.get("hyp_pnl") is not None:
         out["verdict"] = "躲过亏损" if out["hyp_pnl"] < 0 else "错过盈利" if out["hyp_pnl"] > 0 else "跳过持平"
     elif not sign:
-        out["verdict"] = "后续有大行情" if out["big_move"] else "后续平静"
+        if out["big_move"]:
+            out["verdict"] = "候选被跳过·后有大行情" if out["candidate"] else "PA不下单·后有大行情"
+        else:
+            out["verdict"] = "后续平静"
     else:
         out["verdict"] = "未执行"
     return out
