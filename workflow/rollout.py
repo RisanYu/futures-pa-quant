@@ -28,6 +28,7 @@ class RolloutParams:
     block: int = 5
     lookback: int = 500
     slippage_ticks: int = 1
+    fill_bars: int = 2
 
 
 def _seed(code: str, direction: str, ref: float) -> int:
@@ -100,11 +101,14 @@ def rollout_symbol(
         if action == "market":
             entry = ref_price + sign * tick
             filled = np.ones(params.paths, dtype=bool)
+            fill_t = np.zeros(params.paths, dtype=int)
         else:
             entry = float(limit_price)
-            first_low = path_low[:, 0]
-            first_high = path_high[:, 0]
-            filled = (first_low <= entry) if sign > 0 else (first_high >= entry)
+            # 挂单在 TTL 内等待触发（默认2根=30分钟），不是只赌下一根；成交时点逐路径记录
+            fb = max(1, min(params.horizon, params.fill_bars))
+            touch = (path_low[:, :fb] <= entry) if sign > 0 else (path_high[:, :fb] >= entry)
+            filled = touch.any(axis=1)
+            fill_t = np.where(filled, touch.argmax(axis=1), params.horizon)
         stop_ok = stop_px < entry if sign > 0 else stop_px > entry
         if not stop_ok:
             return {"动作": "立即入场" if action == "market" else "限价入场", "期望收益": 0.0,
@@ -117,9 +121,10 @@ def rollout_symbol(
         for t in range(params.horizon):
             if not active.any():
                 break
-            hit_stop = active & ((path_low[:, t] <= stop_px) if sign > 0 else (path_high[:, t] >= stop_px))
+            live = active & (t >= fill_t)
+            hit_stop = live & ((path_low[:, t] <= stop_px) if sign > 0 else (path_high[:, t] >= stop_px))
             if tp is not None:
-                hit_tp = active & (~hit_stop) & (((path_high[:, t] >= tp) if sign > 0 else (path_low[:, t] <= tp)))
+                hit_tp = live & (~hit_stop) & (((path_high[:, t] >= tp) if sign > 0 else (path_low[:, t] <= tp)))
             else:
                 hit_tp = np.zeros(params.paths, dtype=bool)
             exit_price[hit_stop] = stop_px - sign * tick

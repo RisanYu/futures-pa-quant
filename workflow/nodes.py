@@ -77,6 +77,7 @@ class WorkflowState(TypedDict, total=False):
     price_source: str
     pa_mode: str
     levels: dict
+    levels_intraday: dict
     signals: dict
     pa_decisions: dict
     long_candidates: list
@@ -121,30 +122,41 @@ def sr_scan(state: WorkflowState) -> dict:
     from src.sr_engine import SREngine
 
     engine = SREngine(n_zones=6)
-    levels: dict = {}
-    for code in NAMES:
-        try:
-            zones, info = engine.detect(load_kline(str(DATA_DIR), code, TIMEFRAME), code)
-        except Exception as exc:  # noqa: BLE001
-            levels[code] = {"error": f"{type(exc).__name__}: {exc}"}
-            continue
 
-        def compact(zone: dict) -> dict:
-            return {
-                "price": zone["center"],
-                "distance_pct": zone["distance_pct"],
-                "p_effective": zone["p_effective"],
-                "bucket": zone["bucket"],
-            }
+    def compact(zone: dict) -> dict:
+        return {
+            "price": zone["center"],
+            "distance_pct": zone["distance_pct"],
+            "p_effective": zone["p_effective"],
+            "bucket": zone["bucket"],
+        }
 
+    def summarize(zones, info) -> dict:
         supports = sorted((z for z in zones if z["zone_type"] == "support"), key=lambda z: -z["center"])
         resistances = sorted((z for z in zones if z["zone_type"] == "resistance"), key=lambda z: z["center"])
-        levels[code] = {
+        return {
             "atr_pct": info.get("atr_pct"),
             "supports": [compact(z) for z in supports[:2]],
             "resistances": [compact(z) for z in resistances[:2]],
         }
-    return {"levels": levels}
+
+    levels: dict = {}
+    levels_intraday: dict = {}
+    for code in NAMES:
+        try:
+            zones, info = engine.detect(load_kline(str(DATA_DIR), code, TIMEFRAME), code)
+            levels[code] = summarize(zones, info)
+        except Exception as exc:  # noqa: BLE001
+            levels[code] = {"error": f"{type(exc).__name__}: {exc}"}
+        # 盘中结构位用 15m（参考架构 B2 为 M15）：日线位对盘中太远，目标在评估窗口内不可达
+        df = store.load_candles(code, INTRADAY_PERIOD)
+        if df is not None and len(df) >= 60:
+            try:
+                zones, info = engine.detect(df.rename(columns={"tick_volume": "volume"}), code)
+                levels_intraday[code] = summarize(zones, info)
+            except Exception:  # noqa: BLE001
+                pass
+    return {"levels": levels, "levels_intraday": levels_intraday}
 
 
 def _valid_strategy(path) -> bool:
@@ -384,7 +396,7 @@ def _screen(state: WorkflowState, direction: str) -> list[dict]:
         limit_px = decision.get("entry_price") if decision.get("order_type") in ("限价单", "突破单") else None
         # 限价/突破单按入场价校验止损止盈：用当前价会把"入场后才成立"的目标误判为无效而丢掉
         plan_ref = float(limit_px) if limit_px else prices[code]
-        r_stop, r_target, r_ok, r_why, r_metrics = entry_plan.refine_plan(code, direction, plan_ref, levels.get(code) or {})
+        r_stop, r_target, r_ok, r_why, r_metrics = entry_plan.refine_plan(code, direction, plan_ref, _plan_levels(state, code))
         if r_ok:
             stop_px, tp_px = r_stop, r_target
         else:
@@ -419,8 +431,8 @@ def _screen(state: WorkflowState, direction: str) -> list[dict]:
                 "分析师止盈价": decision.get("take_profit"),
                 "分析师理由": decision.get("reasoning") if decision.get("order_type") in ORDER_TYPES else None,
                 "因子强度": signal.get("strength") if signal.get("state") == "ok" else None,
-                "支撑位": levels.get(code, {}).get("supports", []),
-                "阻力位": levels.get(code, {}).get("resistances", []),
+                "支撑位": _plan_levels(state, code).get("supports", []),
+                "阻力位": _plan_levels(state, code).get("resistances", []),
                 "每手保证金": round(broker.required_margin(code, prices[code], 1)),
                 "合约乘数": BY_CODE[code].multiplier,
                 "风控可开手数": limits["max_lots"],
@@ -476,6 +488,12 @@ def _reward_gate(broker, code: str, entry: float, stop, target) -> tuple[bool, s
     if reward < MIN_TARGET_FRICTION_MULT * friction:
         return False, f"目标 {reward:.0f} 元 < {MIN_TARGET_FRICTION_MULT:g}×摩擦 {friction:.0f} 元", metrics
     return True, "", metrics
+
+
+def _plan_levels(state: WorkflowState, code: str) -> dict:
+    """盘中用 15m 结构位、收盘用日线结构位：目标必须在决策周期内可达。"""
+    key = "levels_intraday" if "盘中" in (state.get("pa_mode") or "") else "levels"
+    return (state.get(key) or {}).get(code) or {}
 
 
 def long_screen(state: WorkflowState) -> dict:
@@ -617,7 +635,7 @@ def portfolio(state: WorkflowState) -> dict:
             entry_px = prices.get(code)
             if not entry_px:
                 continue
-            r_stop, r_target, r_ok, r_why, _ = entry_plan.refine_plan(code, "long" if lots > 0 else "short", entry_px, (state.get("levels") or {}).get(code) or {})
+            r_stop, r_target, r_ok, r_why, _ = entry_plan.refine_plan(code, "long" if lots > 0 else "short", entry_px, _plan_levels(state, code))
             if not r_ok:
                 gate_rejected.append({"品种": item["symbol"], "类型": "立即入场", "原因": r_why})
                 continue
@@ -650,7 +668,7 @@ def portfolio(state: WorkflowState) -> dict:
                 continue
             if entry <= 0:
                 continue
-            r_stop, r_target, r_ok, r_why, _ = entry_plan.refine_plan(CODES[item["symbol"]], "long" if sign > 0 else "short", entry, (state.get("levels") or {}).get(CODES[item["symbol"]]) or {})
+            r_stop, r_target, r_ok, r_why, _ = entry_plan.refine_plan(CODES[item["symbol"]], "long" if sign > 0 else "short", entry, _plan_levels(state, CODES[item["symbol"]]))
             if not r_ok:
                 gate_rejected.append({"品种": item["symbol"], "类型": item["order_type"], "原因": r_why})
                 continue
