@@ -113,6 +113,12 @@ def main() -> None:
     if not running("run_health_monitor.py"):
         start_logged(["-u", "-X", "utf8", "run_health_monitor.py"], STATE / "health.log")
         started.append("健康监控")
+    from workflow.settings import LOCAL_LLM_ENABLED, LOCAL_MODEL_PATH
+    from pathlib import Path as _P
+
+    if LOCAL_LLM_ENABLED and _P(LOCAL_MODEL_PATH).exists() and not running("llama_cpp.server"):
+        start_logged(["-u", "-X", "utf8", "run_local_llm.py"], STATE / "local_llm_launch.log")
+        started.append("本地推理")
     # 周五收盘后出周度资金曲线报告（检验模拟盘一周经不经得起震荡）
     if now.weekday() == 4 and now.time() >= clock(15, 40):
         marker = STATE / f"weekly_{now:%G%V}.done"

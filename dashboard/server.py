@@ -83,7 +83,7 @@ def _live_prices(codes: list[str]) -> dict[str, float]:
         return cached
     try:
         url = "https://hq.sinajs.cn/list=" + ",".join("nf_" + BY_CODE[code].sina for code in codes)
-        response = requests.get(url, headers={"Referer": "https://finance.sina.com.cn"}, timeout=6)
+        response = requests.get(url, headers={"Referer": "https://www.finance.sina.com.cn"}, timeout=6)
         response.encoding = "gbk"
         prices = {}
         for sina, raw in re.findall(r'var hq_str_nf_(\w+)="([^"]*)"', response.text):

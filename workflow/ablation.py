@@ -144,6 +144,22 @@ def effective_role() -> str:
         return os.environ.get("QUANT_LLM_ROLE", "signal")
 
 
+def local_vs_deepseek() -> dict:
+    """同场景本地小模型 vs DeepSeek 的盈亏差（本地免费，质量不输才放量）。"""
+    llm = {(r["code"], r["scenario_ts"]): r for r in store.query(
+        "SELECT code,scenario_ts,pnl,exit_kind FROM practice WHERE kind='llm' AND pnl IS NOT NULL")}
+    loc = {(r["code"], r["scenario_ts"]): r for r in store.query(
+        "SELECT code,scenario_ts,pnl,exit_kind FROM practice WHERE kind='local' AND pnl IS NOT NULL")}
+    pairs = [(k, loc[k]["pnl"] - llm[k]["pnl"]) for k in loc if k in llm]
+    n = len(pairs)
+    return {
+        "配对场景数": n,
+        "本地平均盈亏": round(sum(r["pnl"] for r in loc.values()) / len(loc), 1) if loc else None,
+        "DeepSeek平均盈亏": round(sum(r["pnl"] for r in llm.values()) / len(llm), 1) if llm else None,
+        "本地减DeepSeek": round(sum(d for _, d in pairs) / n, 1) if n else None,
+    }
+
+
 def edge_stats() -> dict:
     """配对消融：同 scenario 的 llm 与 baseline 盈亏差。"""
     llm = {r["scenario_ts"]: r for r in store.query("SELECT * FROM practice WHERE kind='llm' AND pnl IS NOT NULL")}

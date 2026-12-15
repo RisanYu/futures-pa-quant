@@ -111,11 +111,20 @@ def main() -> None:
     picks = pick_scenarios(args.scenarios, args.horizon, seed)
     print(f"夜间 AI 练习开始：{len(picks)} 个场景，评估窗口 {args.horizon} 根日线", flush=True)
     llm = build_llm()
+    from workflow.llm import build_local_llm
+
+    local_llm = build_local_llm()
     prompt = completion = cached = 0
     wins = losses = 0
     for code, df, t in picks:
         row = run_scenario(llm, code, df, t, args.horizon)
         store.insert_practice(row)
+        if local_llm is not None:
+            try:
+                lrow = run_scenario(local_llm, code, df, t, args.horizon)
+                store.insert_practice(lrow, kind="local")
+            except Exception as exc:  # noqa: BLE001
+                print(f"[本地练习] {code} 失败：{exc}", flush=True)
         try:
             from workflow import ablation
 

@@ -278,7 +278,7 @@ def make_pa_node(intraday: bool = False, max_symbols: int | None = None):
             else:
                 frames[code] = _read(code)
         decisions = pa_bridge.analyze_many(
-            build_llm(),
+            build_llm("intraday" if intraday else "daily"),
             frames,
             {code: NAMES[code] for code in codes},
             timeframe=f"{INTRADAY_PERIOD}m" if intraday else "1d",

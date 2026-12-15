@@ -95,6 +95,13 @@ ALPHA_TRAIN_STEPS = 150
 ALPHA_BATCH_SIZE = 64
 ALPHA_TRAIN_SYMBOLS = ("m", "ma", "ta")
 DEEPSEEK_MODEL = "deepseek-flash"
+# 本地小模型混合推理：llama.cpp server（OpenAI 兼容），配置内用途走本地，其余走 DeepSeek
+LOCAL_LLM_ENABLED = os.environ.get("QUANT_LOCAL_LLM", "1") != "0"
+LOCAL_LLM_PORT = int(os.environ.get("QUANT_LOCAL_LLM_PORT", "8080"))
+LOCAL_LLM_PURPOSES = os.environ.get("QUANT_LOCAL_LLM_PURPOSES", "daily,screen")
+LOCAL_LLM_MODEL = os.environ.get("QUANT_LOCAL_LLM_MODEL", "qwen3-30b-a3b-local")
+LOCAL_VENV_PYTHON = os.environ.get("QUANT_LOCAL_VENV_PYTHON", r"E:\llm\venv\Scripts\python.exe")
+LOCAL_MODEL_PATH = os.environ.get("QUANT_LOCAL_MODEL_PATH", r"E:\llm\models\Qwen3-30B-A3B-Instruct-2507-Q4_K_M.gguf")
 
 
 @dataclass(frozen=True)
