@@ -102,11 +102,12 @@ def main() -> None:
     parser.add_argument("--scenarios", type=int, default=8, help="每晚练习场景数（控制 token）")
     parser.add_argument("--horizon", type=int, default=10, help="评估后续K线根数")
     parser.add_argument("--no-mine", action="store_true", help="结束后不接续因子挖掘")
+    parser.add_argument("--force", action="store_true", help="忽略当日已练习标记（补跑/重跑用）")
     args = parser.parse_args()
 
     STATE_DIR.mkdir(parents=True, exist_ok=True)
     marker = STATE_DIR / f"practice_{datetime.now():%Y%m%d}.done"
-    if marker.exists():
+    if marker.exists() and not args.force:
         print("今天已练习过，退出", flush=True)
         return
     store.init_db()

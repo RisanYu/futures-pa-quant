@@ -61,7 +61,11 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--horizon", type=int, default=16)
     args = ap.parse_args()
-    rows = store.query("SELECT * FROM practice WHERE direction IS NOT NULL AND entry IS NOT NULL AND stop IS NOT NULL ORDER BY id")
+    raw = store.query("SELECT * FROM practice WHERE direction IS NOT NULL AND entry IS NOT NULL AND stop IS NOT NULL ORDER BY id")
+    dedup = {}
+    for r in raw:
+        dedup[(r["code"], r["scenario_ts"], r["kind"])] = r
+    rows = list(dedup.values())
     pairs = []
     cache = {}
     for r in rows:
