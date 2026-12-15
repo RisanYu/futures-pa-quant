@@ -57,10 +57,7 @@ def replay(bars, sign, entry, stop, target, mult, cost, manage, tick):
     return sign * (c[-1] - entry) * mult - cost, "timeout", len(bars)
 
 
-def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--horizon", type=int, default=16)
-    args = ap.parse_args()
+def practice_pairs(horizon):
     raw = store.query("SELECT * FROM practice WHERE direction IS NOT NULL AND entry IS NOT NULL AND stop IS NOT NULL ORDER BY id")
     dedup = {}
     for r in raw:
@@ -78,7 +75,7 @@ def main():
         df = cache[key]
         if df is None or df.empty:
             continue
-        ahead = df[df["time"] > r["scenario_ts"]].head(args.horizon)
+        ahead = df[df["time"] > r["scenario_ts"]].head(horizon)
         if len(ahead) < 4:
             continue
         bars = [(float(x.open), float(x.high), float(x.low), float(x.close)) for x in ahead.itertuples()]
@@ -89,6 +86,63 @@ def main():
         pairs.append({"code": r["code"], "day": datetime.fromtimestamp(r["scenario_ts"]).strftime("%Y-%m-%d"),
                       "risk": abs(float(r["entry"]) - float(r["stop"])) * inst.multiplier,
                       "base": b[0], "mgmt": m[0], "base_kind": b[1], "mgmt_kind": m[1]})
+    return pairs
+
+
+def generate_pairs(n, horizon):
+    """自生成历史15m盘中基线场景（免费无LLM）：信号与B8周期匹配，配对才有效。"""
+    from workflow import ablation
+
+    rng = random.Random(20261215)
+    codes = list(BY_CODE)
+    rng.shuffle(codes)
+    pairs = []
+    cache = {}
+    rounds = 0
+    while len(pairs) < n and rounds < 10:
+        for code in codes:
+            if len(pairs) >= n:
+                break
+            if code not in cache:
+                cache[code] = store.load_candles(code, "15")
+            df = cache[code]
+            if df is None or len(df) < 120:
+                continue
+            t = rng.randint(90, len(df) - horizon - 1)
+            hist = df.iloc[:t + 1]
+            ref = float(df["close"].iloc[t])
+            ma20 = float(hist["close"].rolling(20).mean().iloc[-1])
+            # 研究B8需要"有仓可管"的信号流：用15m趋势方向，不加突破/rollout入场门
+            direction = "long" if ref > ma20 else "short"
+            h = hist["high"].to_numpy(float); l = hist["low"].to_numpy(float); c = hist["close"].to_numpy(float)
+            a = prefix_atr(h, l, c)
+            if not a:
+                continue
+            sign = 1 if direction == "long" else -1
+            inst = BY_CODE[code]
+            stop_dist = min(1.5 * a, 0.02 * ref)
+            stop = ref - sign * stop_dist
+            extreme = float(hist["high"].iloc[-20:].max()) if sign > 0 else float(hist["low"].iloc[-20:].min())
+            target_dist = max(1.5 * stop_dist, abs(extreme - ref))
+            target = ref + sign * target_dist
+            ahead = df.iloc[t + 1:t + 1 + horizon]
+            bars = [(float(x.open), float(x.high), float(x.low), float(x.close)) for x in ahead.itertuples()]
+            cost = 2 * (inst.fee_per_lot + inst.price_tick * inst.multiplier)
+            base = replay(bars, sign, ref, stop, target, inst.multiplier, cost, False, inst.price_tick)
+            mgmt = replay(bars, sign, ref, stop, target, inst.multiplier, cost, True, inst.price_tick)
+            pairs.append({"code": code, "day": datetime.fromtimestamp(int(df["time"].iloc[t])).strftime("%Y-%m-%d"),
+                          "risk": stop_dist * inst.multiplier,
+                          "base": base[0], "mgmt": mgmt[0], "base_kind": base[1], "mgmt_kind": mgmt[1]})
+        rounds += 1
+    return pairs
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--horizon", type=int, default=16)
+    ap.add_argument("--generate", type=int, default=0, help="自生成N个历史15m基线场景做B8配对（免费无LLM）")
+    args = ap.parse_args()
+    pairs = generate_pairs(args.generate, args.horizon) if args.generate else practice_pairs(args.horizon)
     print(f"=== 容量研究：配对 {len(pairs)} 组 ===")
     if len(pairs) < 30:
         print(f"[WARN] 配对不足30（{len(pairs)}），B8 结论待夜间练习积累；以下容量表为解析式")

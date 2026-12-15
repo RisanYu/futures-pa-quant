@@ -39,7 +39,7 @@ def manage(pos, price: float, now_ts: float) -> tuple[float | None, str | None]:
     if inst is None or price is None:
         return None, None
     sign = 1 if pos.direction == "long" else -1
-    if held_bars(pos, now_ts) >= TIME_EXIT_BARS:
+    if TIME_EXIT_BARS and held_bars(pos, now_ts) >= TIME_EXIT_BARS:
         unreal = sign * (price - pos.open_price) * inst.multiplier * pos.volume
         if unreal <= 0:
             return None, "时间止损"

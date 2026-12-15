@@ -37,6 +37,29 @@ def baseline_decision(code: str, hist: pd.DataFrame) -> dict:
     return {"direction": direction, "order_type": "市价单", "stop": stop, "target": target, "reason": "突破+趋势+rollout正EV"}
 
 
+def baseline_intraday(code: str, hist: pd.DataFrame) -> dict:
+    """盘中基线（15m）：20根突破 + 15m趋势同向 + 15m rollout正EV。与B8的2h时间止损周期匹配。"""
+    if len(hist) < 80:
+        return {"direction": None, "order_type": "不下单", "reason": "样本不足"}
+    close = hist["close"]
+    ref = float(close.iloc[-1])
+    hi20 = float(hist["high"].iloc[-21:-1].max())
+    lo20 = float(hist["low"].iloc[-21:-1].min())
+    ma20 = float(close.rolling(20).mean().iloc[-1])
+    direction = "long" if ref > hi20 else "short" if ref < lo20 else None
+    if direction is None:
+        return {"direction": None, "order_type": "不下单", "reason": "无突破"}
+    if (direction == "long") != (ref > ma20):
+        return {"direction": None, "order_type": "不下单", "reason": "突破与15m趋势反向"}
+    sign = 1 if direction == "long" else -1
+    stop = ref * (1 - sign * 0.02)
+    target = ref * (1 + sign * 0.03)
+    plan = rollout_symbol(code, direction, ref, stop, target, None, RolloutParams(paths=300), df=hist)
+    if plan.get("error") or plan.get("建议") == "放弃":
+        return {"direction": None, "order_type": "不下单", "reason": "rollout EV 非正"}
+    return {"direction": direction, "order_type": "市价单", "stop": stop, "target": target, "reason": "15m突破+趋势+rollout正EV"}
+
+
 def score_forward(code: str, direction, stop, target, ahead: pd.DataFrame) -> dict:
     inst = BY_CODE[code]
     if not direction or ahead.empty:

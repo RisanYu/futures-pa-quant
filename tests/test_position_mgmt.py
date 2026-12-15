@@ -46,7 +46,8 @@ def main():
     with patch.object(position_mgmt.store, "load_candles", return_value=df), \
          patch.object(position_mgmt, "atr", return_value=2.0):
         check("开关OFF不动作", position_mgmt.manage(pos(), 860.0, now) == (None, None))
-        with patch.object(position_mgmt, "POSITION_MGMT_ENABLED", True):
+        with patch.object(position_mgmt, "POSITION_MGMT_ENABLED", True), \
+             patch.object(position_mgmt, "TIME_EXIT_BARS", 8):
             check("持仓8根无浮盈→时间止损", position_mgmt.manage(pos(), 848.0, now)[1] == "时间止损")
             check("持仓8根有浮盈→不时间止损", position_mgmt.manage(pos(), 860.0, now)[1] is None)
             check("持仓2根无浮盈→不时间止损", position_mgmt.manage(pos(opened_age=3 * 900), 848.0, now)[1] is None)
@@ -60,6 +61,9 @@ def main():
             check("空头移动止损收紧到843", r is None and ns == 843.0)
             ns, r = position_mgmt.manage(pos(stop=856.0), 860.0, now)
             check("移动止损不低于保本+2tick", ns is None or ns >= 852.0)
+        with patch.object(position_mgmt, "POSITION_MGMT_ENABLED", True), \
+             patch.object(position_mgmt, "TIME_EXIT_BARS", 0):
+            check("TIME_EXIT_BARS=0暂停时间止损", position_mgmt.manage(pos(), 848.0, now)[1] is None)
     print(f"=== position_mgmt {len(FAILS)} 失败 ===")
     sys.exit(1 if FAILS else 0)
 
