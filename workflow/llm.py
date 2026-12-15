@@ -42,9 +42,14 @@ def build_local_llm() -> ChatOpenAI | None:
         api_key="local",
         base_url=f"http://127.0.0.1:{LOCAL_LLM_PORT}/v1",
         temperature=0,
-        timeout=300,
+        timeout=900,
         max_retries=0,
     )
+
+
+def is_local(llm) -> bool:
+    """本地档单槽串行：并发只会排队并撞客户端超时，故调用方应把并发降为1。"""
+    return "127.0.0.1" in str(getattr(llm, "openai_api_base", ""))
 
 
 def build_llm(purpose: str = "intraday") -> ChatOpenAI:

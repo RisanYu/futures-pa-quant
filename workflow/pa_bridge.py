@@ -358,7 +358,10 @@ def analyze_many(llm, frames: dict[str, object], names: dict[str, str], timefram
         code, context = pair
         return context.run(run, code)
 
-    with ThreadPoolExecutor(max_workers=PA_WORKERS) as executor:
+    from .llm import is_local
+
+    workers = 1 if is_local(llm) else PA_WORKERS
+    with ThreadPoolExecutor(max_workers=workers) as executor:
         for (code, _), decision in zip(tasks, executor.map(submit, tasks)):
             results[code] = decision
     return results
