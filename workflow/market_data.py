@@ -65,6 +65,10 @@ def update_all(data_dir, universe) -> dict[str, pd.DataFrame]:
 
             df, _src = sources.fetch_daily_chain(variety)
             store.upsert_candles(variety.code, TIMEFRAME, df, src=_src)
+        if df is None or not len(df):
+            # 单品种无数据不能崩整轮：跳过交给完整性闸门判定，其余品种继续
+            print(f"[WARN] {variety.name} 日线为空，本轮跳过该品种", flush=True)
+            continue
         df.to_parquet(parquet_path(data_dir, variety), index=False)
         frames[variety.code] = df
     return frames

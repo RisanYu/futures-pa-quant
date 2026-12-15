@@ -102,7 +102,7 @@ def load_data(state: WorkflowState) -> dict:
 
     level, issues = integrity.gate()
     return {
-        "date": max(dates),
+        "date": max(dates) if dates else datetime.now().strftime("%Y-%m-%d"),
         "prices": {**closes, **live},
         "close_prices": closes,
         "price_source": f"实时行情({qsrc})" if live else "日线收盘价",
@@ -154,8 +154,8 @@ def sr_scan(state: WorkflowState) -> dict:
             try:
                 zones, info = engine.detect(df.rename(columns={"tick_volume": "volume"}), code)
                 levels_intraday[code] = summarize(zones, info)
-            except Exception:  # noqa: BLE001
-                pass
+            except Exception as exc:  # noqa: BLE001
+                print(f"[WARN] {code} 15m结构位检测失败：{type(exc).__name__}: {exc}", flush=True)
     return {"levels": levels, "levels_intraday": levels_intraday}
 
 

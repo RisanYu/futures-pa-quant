@@ -30,6 +30,7 @@ SUITES = [
     ("scorecard", [PYTHON, "-u", "-X", "utf8", "tests/test_scorecard.py"]),
     ("governor", [PYTHON, "-u", "-X", "utf8", "tests/test_governor.py"]),
     ("entry_plan", [PYTHON, "-u", "-X", "utf8", "tests/test_entry_plan.py"]),
+    ("audit", [PYTHON, "-u", "-X", "utf8", "decision_audit.py"]),
 ]
 
 
