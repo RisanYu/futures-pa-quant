@@ -31,6 +31,7 @@ SUITES = [
     ("governor", [PYTHON, "-u", "-X", "utf8", "tests/test_governor.py"]),
     ("entry_plan", [PYTHON, "-u", "-X", "utf8", "tests/test_entry_plan.py"]),
     ("position_mgmt", [PYTHON, "-u", "-X", "utf8", "tests/test_position_mgmt.py"]),
+    ("manager_fallback", [PYTHON, "-u", "-X", "utf8", "tests/test_manager_fallback.py"]),
     ("audit", [PYTHON, "-u", "-X", "utf8", "decision_audit.py"]),
     ("profit_evidence", [PYTHON, "-u", "-X", "utf8", "profit_evidence.py"]),
 ]

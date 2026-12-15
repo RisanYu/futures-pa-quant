@@ -12,7 +12,7 @@ from . import market_data as md, memory, notify, pa_bridge, store, entry_plan
 from . import contracts as _contracts
 from .rollout import RolloutParams, rollout_symbol
 from .broker import account_lock
-from .llm import build_llm
+from .llm import build_llm, build_local_llm, local_available
 from .risk import (
     action_label as _action_label,
     daily_principal,
@@ -291,13 +291,20 @@ def make_pa_node(intraday: bool = False, max_symbols: int | None = None):
                     frames[code] = _read(code)
             else:
                 frames[code] = _read(code)
+        # 解释层不需要18万token全量PA：紧凑路径(~3k)足够，本地免费优先
+        from . import ablation
+
+        compact = ablation.effective_role() == "explanation"
+        # 盘中要延迟：紧凑DeepSeek(~3k token, 秒级)；收盘后延迟无关：本地免费
+        llm = build_local_llm() if compact and not intraday and local_available() else build_llm("intraday" if intraday else "daily")
         decisions = pa_bridge.analyze_many(
-            build_llm("intraday" if intraday else "daily"),
+            llm,
             frames,
             {code: NAMES[code] for code in codes},
             timeframe=f"{INTRADAY_PERIOD}m" if intraday else "1d",
             bars_n=INTRADAY_BARS if intraday else None,
             intraday=intraday,
+            compact=compact,
         )
         return {
             "pa_decisions": {code: decision.to_dict() for code, decision in decisions.items()},
@@ -542,6 +549,46 @@ def _parse_json(text: str) -> dict | None:
         return None
 
 
+def _rule_manager(state: WorkflowState, broker, prices: dict, groups: dict) -> dict:
+    """确定性规则经理：DeepSeek 失败时接管，或无LLM预算时的兜底。只读风控，不臆造目标。"""
+    targets, pending, notes = [], [], []
+    for label, sign in (("做多候选", 1), ("做空候选", -1)):
+        for item in groups.get(label, []):
+            name = item["品种"]
+            code = CODES[name]
+            if item.get("摩擦门槛") != "通过" or item.get("风控可开手数", 0) < 1:
+                continue
+            if isinstance(item.get("入场精修"), dict) and item["入场精修"].get("拒绝"):
+                continue
+            rec = (item.get("路径规划") or {}).get("建议")
+            if rec == "放弃":
+                continue
+            levels = _plan_levels(state, code)
+            zones = levels.get("supports" if sign > 0 else "resistances") or []
+            entry = float(zones[0]["price"]) if zones and rec == "限价入场" else float(prices[code])
+            if (sign > 0 and entry >= prices[code]) or (sign < 0 and entry <= prices[code]):
+                entry = float(prices[code])
+            stop, target, ok, why, _ = entry_plan.refine_plan(code, "long" if sign > 0 else "short", entry, levels)
+            if not ok:
+                notes.append(f"{name}:{why}")
+                continue
+            gate_ok, gate_why, _ = _reward_gate(broker, code, entry, stop, target)
+            if not gate_ok:
+                notes.append(f"{name}:{gate_why}")
+                continue
+            lots = 1
+            row = {"code": code, "lots": lots, "stop_loss": stop, "take_profit": target,
+                   "leverage": 1, "reason": f"规则经理:{rec}"}
+            if rec == "限价入场" and entry != prices[code]:
+                pending.append({**row, "direction": "long" if sign > 0 else "short",
+                                "order_type": "限价单", "entry_price": entry})
+            else:
+                targets.append(row)
+    summary = "规则经理接管（无LLM）：" + ("；".join(notes) if notes else "按门槛与风控可开手数执行")
+    return {"plan": {"targets": targets, "pending": pending, "summary": summary,
+                     "usage": {"input_tokens": 0, "output_tokens": 0, "total_tokens": 0}}}
+
+
 def portfolio(state: WorkflowState) -> dict:
     broker = _broker()
     prices = state["prices"]
@@ -593,8 +640,6 @@ def portfolio(state: WorkflowState) -> dict:
         },
         {"role": "user", "content": json.dumps(payload, ensure_ascii=False)},
     ]
-    from .breaker import deepseek
-
     def halt_plan(reason: str) -> dict:
         return {
             "plan": {
@@ -603,14 +648,17 @@ def portfolio(state: WorkflowState) -> dict:
             }
         }
 
-    if not deepseek.allow():
-        return halt_plan("DeepSeek 熔断中，本轮不调整持仓，仅本地风控")
+    # 省token：无候选且无持仓时不调经理LLM（本地风控仍在guardian常驻）
+    if not groups["做多候选"] and not groups["做空候选"] and not broker.positions:
+        return {"plan": {"targets": [], "pending": [], "summary": "无候选无持仓，跳过经理LLM（省token）",
+                         "usage": {"input_tokens": 0, "output_tokens": 0, "total_tokens": 0}}}
     try:
         reply = build_llm().invoke(messages)
     except Exception as exc:  # noqa: BLE001
-        deepseek.failure(f"{type(exc).__name__}: {exc}")
-        return halt_plan(f"交易经理调用失败/超时（{type(exc).__name__}），本轮不调整持仓")
-    deepseek.success()
+        # 熔断已移除：失败不再整轮停摆，改由确定性规则经理接管（风控墙不变）
+        plan = _rule_manager(state, broker, prices, groups)["plan"]
+        plan["summary"] = f"DeepSeek失败({type(exc).__name__})→规则经理接管；" + plan["summary"]
+        return {"plan": plan}
     text = reply.content
     usage = reply.usage_metadata or {}
     parsed = _parse_json(text if isinstance(text, str) else str(text))

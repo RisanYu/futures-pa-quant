@@ -268,10 +268,6 @@ def analyze_one(llm, code: str, name: str, bars, timeframe: str = "1d", bars_n: 
     from pa_agent.data.snapshot import INDICATOR_WARMUP_BARS, build_analysis_frame
     from pa_agent.util.threading import CancelToken
 
-    from .breaker import deepseek
-
-    if not deepseek.allow():
-        return _wait_decision(code, name, "DeepSeek 熔断中，本轮等待")
     frame = build_analysis_frame(bars, bars_n, name, timeframe)
     if frame is None:
         raise ValueError("K 线数量不足，无法构建分析快照")
@@ -283,12 +279,9 @@ def analyze_one(llm, code: str, name: str, bars, timeframe: str = "1d", bars_n: 
             incremental_new_bar_count=incremental_count or None,
         )
     except Exception as exc:  # noqa: BLE001
-        deepseek.failure(f"{type(exc).__name__}: {exc}")
         return _wait_decision(code, name, f"调用失败/超时：{type(exc).__name__}")
     if record.exception:
-        deepseek.failure(str(record.exception))
         return _wait_decision(code, name, f"分析异常：{record.exception}")
-    deepseek.success()
     if save_last:
         _save_last(code, timeframe, record, bars[0].ts_open)
     decision = _decision_from_record(code, name, record)
@@ -297,7 +290,7 @@ def analyze_one(llm, code: str, name: str, bars, timeframe: str = "1d", bars_n: 
     return decision
 
 
-def analyze_many(llm, frames: dict[str, object], names: dict[str, str], timeframe: str = "1d", bars_n: int | None = None, intraday: bool = False) -> dict[str, PADecision]:
+def analyze_many(llm, frames: dict[str, object], names: dict[str, str], timeframe: str = "1d", bars_n: int | None = None, intraday: bool = False, compact: bool = False) -> dict[str, PADecision]:
     """并发分析多个品种，单个品种出错不影响其他品种。
 
     盘中模式启用增量分析：无新增收盘 K 线直接复用上一轮结论；
@@ -329,7 +322,10 @@ def analyze_many(llm, frames: dict[str, object], names: dict[str, str], timefram
                     if len(newer) <= MAX_INCREMENTAL_BARS and contiguous:
                         previous, incremental = prev, len(newer)
                         mode = "incremental"
-            decision = analyze_one(llm, code, names[code], bars, timeframe, bars_n, previous, incremental)
+            if compact:
+                decision = analyze_compact(llm, code, names[code], bars, timeframe)
+            else:
+                decision = analyze_one(llm, code, names[code], bars, timeframe, bars_n, previous, incremental)
             decision.mode = mode
             return decision
         except Exception as exc:  # noqa: BLE001
@@ -381,10 +377,6 @@ def analyze_compact(llm, code: str, name: str, bars, timeframe: str = "1d") -> P
     上游编排器整包加载 prompt_engineering 语料（~18万token），超出本地ctx；
     紧凑路径与 DeepSeek 全量路径做配对对照，验证免费本地能否替代。
     """
-    from .breaker import deepseek
-
-    if not deepseek.allow():
-        return _wait_decision(code, name, "熔断中，本轮等待")
     sel = list(bars)[-PA_ANALYSIS_BARS:]
     lines = "\n".join(
         f"{datetime.fromtimestamp(b.ts_open / 1000):%m-%d} 开{b.open:.0f} 高{b.high:.0f} 低{b.low:.0f} 收{b.close:.0f}"
@@ -394,9 +386,7 @@ def analyze_compact(llm, code: str, name: str, bars, timeframe: str = "1d") -> P
     try:
         reply = llm.invoke([{"role": "user", "content": prompt}])
     except Exception as exc:  # noqa: BLE001
-        deepseek.failure(f"{type(exc).__name__}: {exc}")
         return _wait_decision(code, name, f"调用失败/超时：{type(exc).__name__}")
-    deepseek.success()
     usage = reply.usage_metadata or {}
     raw = str(reply.content).strip()
     if raw.startswith("```"):

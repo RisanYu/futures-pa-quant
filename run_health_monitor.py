@@ -15,7 +15,6 @@ from filelock import FileLock, Timeout
 
 import watchdog
 from workflow import market_data as md, notify
-from workflow.breaker import deepseek
 from workflow.calendar import is_trading_day
 from workflow.risk import floor_equity, make_broker
 from workflow.settings import GUARDIAN_POLL_SECONDS, ROOT, STATE_DIR, UNIVERSE
@@ -62,9 +61,6 @@ def checks(now: datetime) -> dict[str, str | None]:
         procs["风控守护"] = ("run_guardian.py", None)
     for label, (kw, excl) in procs.items():
         out[f"proc:{label}"] = None if watchdog.running(kw, excl) else f"进程缺失：{label}（看门狗应自动拉起，若持续缺失请检查）"
-
-    breaker = deepseek.status()
-    out["breaker"] = f"DeepSeek 熔断开路（连续失败 {breaker['failures']} 次，冷却剩余 {breaker['cooldown_remaining']}s）：{breaker['last_error']}" if breaker["state"] == "open" else None
 
     from workflow import integrity
 
