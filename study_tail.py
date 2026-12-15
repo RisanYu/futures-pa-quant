@@ -25,8 +25,9 @@ BUDGET = 602.0
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--per-code", type=int, default=200)
+    ap.add_argument("--seed", type=int, default=777)
     args = ap.parse_args()
-    rng = np.random.default_rng(777)
+    rng = np.random.default_rng(args.seed)
     res = {k: [] for k in ("T1", "T2", "T3", "T4")}
     days = set()
     for code in BY_CODE:
