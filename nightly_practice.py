@@ -44,13 +44,16 @@ def pick_scenarios(count: int, horizon: int, seed: int) -> list[tuple]:
     return picks
 
 
-def run_scenario(llm, code: str, df: pd.DataFrame, t: int, horizon: int) -> dict:
+def run_scenario(llm, code: str, df: pd.DataFrame, t: int, horizon: int, compact: bool = False) -> dict:
     from workflow.risk import BY_CODE
 
     inst = BY_CODE[code]
     hist = df.iloc[: t + 1]
     bars = md.pa_bars(hist, PA_ANALYSIS_BARS)
-    dec = pa_bridge.analyze_one(llm, code, NAMES[code], bars, timeframe="1d", save_last=False)
+    if compact:
+        dec = pa_bridge.analyze_compact(llm, code, NAMES[code], bars, timeframe="1d")
+    else:
+        dec = pa_bridge.analyze_one(llm, code, NAMES[code], bars, timeframe="1d", save_last=False)
     ref = float(df["close"].iloc[t])
     ahead = df.iloc[t + 1 : t + 1 + horizon]
     fb = [(float(r.open), float(r.high), float(r.low), float(r.close)) for r in ahead.itertuples()]
@@ -121,7 +124,7 @@ def main() -> None:
         store.insert_practice(row)
         if local_llm is not None:
             try:
-                lrow = run_scenario(local_llm, code, df, t, args.horizon)
+                lrow = run_scenario(local_llm, code, df, t, args.horizon, compact=True)
                 store.insert_practice(lrow, kind="local")
             except Exception as exc:  # noqa: BLE001
                 print(f"[本地练习] {code} 失败：{exc}", flush=True)

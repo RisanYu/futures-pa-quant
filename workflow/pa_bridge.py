@@ -365,3 +365,62 @@ def analyze_many(llm, frames: dict[str, object], names: dict[str, str], timefram
         for (code, _), decision in zip(tasks, executor.map(submit, tasks)):
             results[code] = decision
     return results
+
+
+_COMPACT_RULES = (
+    "规则：止损距离≤现价2%；目标锚定近期结构高低点且盈亏比≥1.5；"
+    "限价入场距现价≤0.5%，否则用市价单或不下单；没有正期望结构就不下单。"
+    '只输出JSON：{"direction":"long/short/none","order_type":"市价单/限价单/不下单",'
+    '"entry_price":数字,"stop_loss":数字,"take_profit":数字,"trade_confidence":0-100,"reasoning":"一句话"}'
+)
+
+
+def analyze_compact(llm, code: str, name: str, bars, timeframe: str = "1d") -> PADecision:
+    """本地小模型专用紧凑PA：只喂100根K线+规则（~3k token）。
+
+    上游编排器整包加载 prompt_engineering 语料（~18万token），超出本地ctx；
+    紧凑路径与 DeepSeek 全量路径做配对对照，验证免费本地能否替代。
+    """
+    from .breaker import deepseek
+
+    if not deepseek.allow():
+        return _wait_decision(code, name, "熔断中，本轮等待")
+    sel = list(bars)[-PA_ANALYSIS_BARS:]
+    lines = "\n".join(
+        f"{datetime.fromtimestamp(b.ts_open / 1000):%m-%d} 开{b.open:.0f} 高{b.high:.0f} 低{b.low:.0f} 收{b.close:.0f}"
+        for b in sel
+    )
+    prompt = f"你是期货价格行为分析师。{name} {timeframe} 最近{len(sel)}根：\n{lines}\n{_COMPACT_RULES}"
+    try:
+        reply = llm.invoke([{"role": "user", "content": prompt}])
+    except Exception as exc:  # noqa: BLE001
+        deepseek.failure(f"{type(exc).__name__}: {exc}")
+        return _wait_decision(code, name, f"调用失败/超时：{type(exc).__name__}")
+    deepseek.success()
+    usage = reply.usage_metadata or {}
+    raw = str(reply.content).strip()
+    if raw.startswith("```"):
+        raw = raw.split("```")[1].removeprefix("json").strip()
+    try:
+        d = json.loads(raw)
+    except (json.JSONDecodeError, TypeError):
+        return PADecision(code=code, name=name, order_type=None, direction=None, entry_price=None,
+                          stop_loss=None, take_profit=None, trade_confidence=None, diagnosis_confidence=None,
+                          estimated_win_rate=None, reasoning="", diagnosis_summary="", usage=usage,
+                          error="JSON解析失败", analyzed_at=datetime.now().isoformat(timespec="seconds"))
+    direction = d.get("direction") if d.get("direction") in ("long", "short") else None
+    order_type = d.get("order_type") if d.get("order_type") in ("市价单", "限价单", "突破单", "不下单") else None
+
+    def num(k):
+        v = d.get(k)
+        return float(v) if isinstance(v, (int, float)) else None
+
+    return PADecision(
+        code=code, name=name, order_type=order_type, direction=direction,
+        entry_price=num("entry_price"), stop_loss=num("stop_loss"), take_profit=num("take_profit"),
+        trade_confidence=d.get("trade_confidence") if isinstance(d.get("trade_confidence"), (int, float)) else None,
+        diagnosis_confidence=None, estimated_win_rate=None,
+        reasoning=str(d.get("reasoning") or "")[:280], diagnosis_summary="", usage=usage,
+        analyzed_at=datetime.now().isoformat(timespec="seconds"),
+        bar_ts=int(sel[-1].ts_open // 1000) if sel else None,
+    )
