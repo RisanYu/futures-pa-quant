@@ -30,7 +30,7 @@ def prefix_atr(h, l, c, n=14):
     return v if v > 0 else None
 
 
-def replay(bars, sign, entry, stop, target, mult, cost, manage, tick):
+def replay(bars, sign, entry, stop, target, mult, cost, manage, tick, time_bars=8, trail_mult=1.5):
     h = np.array([b[1] for b in bars]); l = np.array([b[2] for b in bars]); c = np.array([b[3] for b in bars])
     risk0 = abs(entry - stop) * mult if stop else None
     cur_stop = stop
@@ -44,12 +44,12 @@ def replay(bars, sign, entry, stop, target, mult, cost, manage, tick):
             return sign * (px - entry) * mult - cost, "target", t + 1
         if manage:
             unreal = sign * (cl - entry) * mult
-            if t + 1 >= 8 and unreal <= 0:
+            if time_bars and t + 1 >= time_bars and unreal <= 0:
                 return unreal - cost, "time", t + 1
             if risk0 and unreal >= risk0:
                 a = prefix_atr(h[:t + 1], l[:t + 1], c[:t + 1])
                 if a:
-                    trail = cl - sign * 1.5 * a
+                    trail = cl - sign * trail_mult * a
                     be = entry + sign * 2 * tick
                     cand = max(trail, be) if sign > 0 else min(trail, be)
                     if cur_stop is None or sign * (cand - cur_stop) > 0:
