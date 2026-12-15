@@ -100,7 +100,7 @@ LOCAL_LLM_ENABLED = os.environ.get("QUANT_LOCAL_LLM", "1") != "0"
 LOCAL_LLM_PORT = int(os.environ.get("QUANT_LOCAL_LLM_PORT", "8080"))
 LOCAL_LLM_PURPOSES = os.environ.get("QUANT_LOCAL_LLM_PURPOSES", "daily,screen")
 LOCAL_LLM_MODEL = os.environ.get("QUANT_LOCAL_LLM_MODEL", "qwen3-4b-local")
-LOCAL_LLM_THREADS = int(os.environ.get("QUANT_LOCAL_LLM_THREADS", "4"))
+LOCAL_LLM_THREADS = int(os.environ.get("QUANT_LOCAL_LLM_THREADS", "8"))
 LOCAL_LLM_CTX = int(os.environ.get("QUANT_LOCAL_LLM_CTX", "8192"))
 # 预编译 llama-server（含 Vulkan/CPU 后端）；本机实测 RX550 上 Vulkan 比纯 CPU 更慢，故 -ngl 0
 LOCAL_LLAMA_SERVER_EXE = os.environ.get("QUANT_LLAMA_SERVER_EXE", r"E:\llm\llamacpp-vulkan\llama-server.exe")

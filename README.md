@@ -157,18 +157,25 @@ python tests/test_scenarios.py         # 换月跳空+封板 穿过 止损/风�
 
 - 模型：Qwen3-4B-Instruct-2507 的 GGUF（Q4_K_M 约 2.5GB）。国内从 ModelScope 镜像 `unsloth/Qwen3-4B-Instruct-2507-GGUF` 下载最快。
 - 运行时：直接用 llama.cpp 官方预编译包 `llama-bXXXX-bin-win-vulkan-x64.zip`（自带 CPU 后端，**无需编译器与 Vulkan SDK**），解压后由 `run_local_llm.py` 以 `-ngl 0` 纯 CPU 启动 `llama-server.exe`，OpenAI 兼容接口。
-- 环境变量：`QUANT_LOCAL_LLM=0` 关闭；`QUANT_LOCAL_LLM_PORT`、`QUANT_LOCAL_LLM_PURPOSES`（默认 `daily,screen`）、`QUANT_LOCAL_LLM_THREADS`（默认4）、`QUANT_LOCAL_LLM_CTX`（默认8192）、`QUANT_LOCAL_MODEL_PATH`、`QUANT_LLAMA_SERVER_EXE`、`QUANT_LOCAL_LLM_MODEL`。
+- 环境变量：`QUANT_LOCAL_LLM=0` 关闭；`QUANT_LOCAL_LLM_PORT`、`QUANT_LOCAL_LLM_PURPOSES`（默认 `daily,screen`）、`QUANT_LOCAL_LLM_THREADS`（默认8）、`QUANT_LOCAL_LLM_CTX`（默认8192）、`QUANT_LOCAL_MODEL_PATH`、`QUANT_LLAMA_SERVER_EXE`、`QUANT_LOCAL_LLM_MODEL`。
 - 启动：`python run_local_llm.py`（看门狗在模型就绪且端口空闲时也会自启）；冒烟测速与 JSON 合格率：`python smoke_local_llm.py`。
 - 选型实测（Xeon E3-1240 v5 4c/8t + 24GB DDR4-2133，`llama-bench` pp512 / tg128）：
 
-  | 模型 | 预填充 | 生成 | 权重内存 |
+  | 模型 / 配置 | 预填充 | 生成 | 权重内存 |
   | --- | --- | --- | --- |
-  | Qwen3-30B-A3B Q4_K_M | 17 t/s | 3.7 t/s | 17.3GB |
-  | Qwen3-4B Q4_K_M | 35 t/s | 3.9 t/s | 2.3GB |
-  | Qwen3-4B Q3_K_M | 31 t/s | 4.5 t/s | 1.9GB |
+  | Qwen3-30B-A3B Q4_K_M（CPU） | 17 t/s | 3.7 t/s | 17.3GB |
+  | **Qwen3-4B Q4_K_M（CPU 8线程）** | 35 t/s | **5.05 t/s** | 2.3GB |
+  | Qwen3-4B Q4_K_M（CPU 4线程） | 35 t/s | 3.87 t/s | 2.3GB |
+  | Qwen3-4B Q3_K_M（CPU 8线程） | 31 t/s | 4.5 t/s | 1.9GB |
+  | Qwen3-4B Q4_K_M（RX550 全上卡+共享内存） | 36 t/s | 2.07 t/s | 2GB显存+共享内存 |
+  | Qwen3-4B Q3_K_M（RX550 offload 28层） | 26 t/s | 2.99 t/s | 部分显存 |
 
-  MoE 在这台机器上没有速度优势，30B 还会把内存吃满导致整机换页并拖慢交易进程，故实时本地档用 4B。
-- GPU 结论：RX 550 2GB（Polaris）实测 Vulkan offload 28 层 tg **2.99 t/s**，比纯 CPU **4.47 t/s** 更慢——该卡 `fp16 / int dot / matrix cores` 全不支持，量化矩阵乘要反量化成 fp32 再算，外加 PCIe 往返。老卡不必上。
+  MoE 在这台机器上没有速度优势，30B 还会把内存吃满导致整机换页并拖慢交易进程，故实时本地档用 4B；线程数 4→8 生成提速约 30%。
+- GPU 结论（RX 550 2GB / Polaris，`uma:0 rebar:0 fp16:0 int dot:0 matrix cores:none`）：
+  - **部分上卡更慢**：offload 28 层 tg 2.99 t/s，纯 CPU 4.47 t/s。量化矩阵乘要反量化成 fp32 再算，外加 PCIe 往返。
+  - **显存/内存共用可行但更慢**：`-ngl 99` 不会因显存不足失败，装不下的权重进 WDDM 共享内存由 GPU 读，实测 tg 仅 2.07 t/s（强制 MMQ 量化核同样 2.07）。原因是该卡走 PCIe 3.0 **x8**（~8GB/s），低于内存带宽，而每生成一个 token 要把全部权重过一遍总线；预填充与 CPU 打平说明瓶颈是搬运不是算力。
+  - 结论：这类老卡不必上；要真受益需 ≥8GB 显存且支持 fp16/点积的卡（届时可整模型驻留显存）。
+- 并发注意：本地服务单槽（`-np 1`），日线档 12 品种若按 `PA_WORKERS=4` 并发会排队撞客户端超时，故 `pa_bridge.analyze_many` 对本地档自动降为串行，客户端超时 900s。
 - 若改用 `llama-cpp-python` 源码编译：需 ≥0.3.9（vendored llama.cpp 才含 `qwen3moe`，0.3.2 会报未知架构）；Windows 无对应 wheel 时用 VS BuildTools + `CMAKE_ARGS=-DGGML_NATIVE=ON -DGGML_CPU=ON` + `--no-build-isolation`，服务端另需 `fastapi uvicorn pydantic-settings sse-starlette starlette-context`；24GB 机器跑 30B 必须关闭权重 repack（`use_extra_bufts=False`），否则权重会被再复制一份到匿名内存。
 - 质量闸门：夜间练习对同一场景同时跑 DeepSeek 与本地（`practice.kind='local'`），`workflow.ablation.local_vs_deepseek()` 给出配对盈亏差，本地不输才放量。
 
