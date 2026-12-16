@@ -35,6 +35,8 @@ SUITES = [
     ("tail_source", [PYTHON, "-u", "-X", "utf8", "tests/test_tail_source.py"]),
     ("risk_cap", [PYTHON, "-u", "-X", "utf8", "tests/test_risk_cap.py"]),
     ("audit", [PYTHON, "-u", "-X", "utf8", "decision_audit.py"]),
+    ("loss_review", [PYTHON, "-u", "-X", "utf8", "loss_review.py"]),
+    ("loss_review_test", [PYTHON, "-u", "-X", "utf8", "tests/test_loss_review.py"]),
     ("profit_evidence", [PYTHON, "-u", "-X", "utf8", "profit_evidence.py"]),
 ]
 
@@ -73,6 +75,12 @@ def main() -> None:
     except (OSError, json.JSONDecodeError):
         pass
     weaknesses = [f"{s}: {f}" for s, fs in failed.items() for f in fs] + [f"证据缺口: {g}" for g in evidence.get("缺口", [])]
+    try:
+        import loss_review
+
+        weaknesses += [f"亏损重复缺陷: {k}×{v}" for k, v in loss_review.build().get("未修复重复", {}).items()]
+    except Exception:  # noqa: BLE001
+        pass
 
     record = {
         "round": rnd, "ts": datetime.now().isoformat(timespec="seconds"),

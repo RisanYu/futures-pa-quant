@@ -36,6 +36,18 @@ def ok(msg):
     print(f"[OK] {msg}")
 
 
+def _signed_lots_at(code: str, ts: str) -> int:
+    """按成交流水重建某时刻的带符号持仓手数，用于区分"维持持仓"与"订单丢失"。"""
+    lots = 0
+    for f in store.query("SELECT time,action,volume FROM fills WHERE code=? AND time<=? ORDER BY time", (code, ts)):
+        a = f["action"] or ""
+        if a.startswith("open_"):
+            lots += f["volume"] * (1 if a == "open_long" else -1)
+        elif a.startswith("close_"):
+            lots -= f["volume"] * (1 if a == "close_long" else -1)
+    return lots
+
+
 def audit_decisions(day: str, hours: float):
     cutoff = (datetime.now() - timedelta(hours=hours)).isoformat(timespec="seconds")
     rows = store.query("SELECT * FROM decisions WHERE ts>=? AND ts>=? ORDER BY id", (day + "T00:00", cutoff))
@@ -58,9 +70,10 @@ def audit_decisions(day: str, hours: float):
                 bug(f"{r['ts'][11:16]} {r['name']} 建议限价但EV<=0（建议与EV矛盾）")
             if rec == "立即入场" and (mk.get("期望收益") or 0) <= 0:
                 bug(f"{r['ts'][11:16]} {r['name']} 建议立即但EV<=0")
-        if rec in ("限价入场", "立即入场") and not r["manager_lots"] and not r["pending_json"]:
+        held = _signed_lots_at(r["code"], r["ts"])
+        if rec in ("限价入场", "立即入场") and not r["manager_lots"] and not r["pending_json"] and held == 0:
             warn(f"{r['ts'][11:16]} {r['name']} rollout建议入场但经理未开仓未挂单：{(r['manager_reason'] or '')[:80]}")
-        if r["manager_lots"] and not r["pending_json"] and "继续持有" not in (r["manager_reason"] or ""):
+        if r["manager_lots"] and not r["pending_json"] and r["manager_lots"] != held:
             fills = store.query("SELECT 1 FROM fills WHERE code=? AND time>=? AND time<=?",
                                 (r["code"], r["ts"], (datetime.fromisoformat(r["ts"]) + timedelta(minutes=30)).isoformat(timespec="seconds")))
             if not fills:
@@ -71,8 +84,18 @@ def audit_decisions(day: str, hours: float):
 def audit_money(day: str):
     broker = make_broker()
     fills = store.query("SELECT * FROM fills WHERE time>=? ORDER BY time", (day + "T00:00",))
-    net = sum((f["pnl"] or 0) - (f["fee"] or 0) for f in fills if (f["action"] or "").startswith("close_"))
-    ok(f"今日平仓净盈亏 {net:.1f} 元（{len(fills)} 条流水）")
+    open_fee: dict = {}
+    net = 0.0
+    for f in fills:
+        a = f["action"] or ""
+        if a.startswith("open_"):
+            open_fee[f["code"]] = f["fee"] or 0
+        elif a.startswith("close_"):
+            net += (f["pnl"] or 0) - (f["fee"] or 0) - open_fee.pop(f["code"], 0)
+    ok(f"今日平仓净盈亏 {net:.1f} 元（{len(fills)} 条流水，含双边手续费）")
+    blank = [f for f in fills if (f["action"] or "").startswith("close_") and not (f["reason"] or "").strip()]
+    if blank:
+        bug(f"平仓原因缺失 {len(blank)} 笔：{[(f['time'][11:16], f['code']) for f in blank][:6]}（亏损无法归因）")
     from workflow import review
     rt = review.real_trades()
     today_rt = [t for t in rt if (t["close_time"] or "") >= day]

@@ -20,6 +20,9 @@ with open(log_path, "w", encoding="utf-8") as output:
     sys.stderr = output
     if is_trading_day():
         run_workflow.main()
+        import loss_review
+
+        loss_review.main()
     else:
         print("今天不是交易日，跳过收盘分析")
 
@@ -31,7 +34,7 @@ if is_trading_day():
             cwd=ROOT,
             stdout=practice_log,
             stderr=subprocess.STDOUT,
-            creationflags=subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP,
+            creationflags=subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW,
         )
 else:
     with open(STATE_DIR / "nightly_mine.log", "a", encoding="utf-8") as mine_log:
@@ -40,5 +43,5 @@ else:
             cwd=ROOT,
             stdout=mine_log,
             stderr=subprocess.STDOUT,
-            creationflags=subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP,
+            creationflags=subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW,
         )
