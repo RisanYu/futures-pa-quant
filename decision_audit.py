@@ -53,13 +53,14 @@ def audit_decisions(day: str, hours: float):
             continue
         lim, mk = p.get("limit") or {}, p.get("market") or {}
         rec = p.get("建议")
-        if rec == "限价入场" and (lim.get("期望收益") or 0) <= 0:
-            bug(f"{r['ts'][11:16]} {r['name']} 建议限价但EV<=0（建议与EV矛盾）")
-        if rec == "立即入场" and (mk.get("期望收益") or 0) <= 0:
-            bug(f"{r['ts'][11:16]} {r['name']} 建议立即但EV<=0")
+        if "偏差提示" not in p:
+            if rec == "限价入场" and (lim.get("期望收益") or 0) <= 0:
+                bug(f"{r['ts'][11:16]} {r['name']} 建议限价但EV<=0（建议与EV矛盾）")
+            if rec == "立即入场" and (mk.get("期望收益") or 0) <= 0:
+                bug(f"{r['ts'][11:16]} {r['name']} 建议立即但EV<=0")
         if rec in ("限价入场", "立即入场") and not r["manager_lots"] and not r["pending_json"]:
             warn(f"{r['ts'][11:16]} {r['name']} rollout建议入场但经理未开仓未挂单：{(r['manager_reason'] or '')[:80]}")
-        if r["manager_lots"] and not r["pending_json"]:
+        if r["manager_lots"] and not r["pending_json"] and "继续持有" not in (r["manager_reason"] or ""):
             fills = store.query("SELECT 1 FROM fills WHERE code=? AND time>=? AND time<=?",
                                 (r["code"], r["ts"], (datetime.fromisoformat(r["ts"]) + timedelta(minutes=30)).isoformat(timespec="seconds")))
             if not fills:
@@ -82,9 +83,9 @@ def audit_money(day: str):
         ok("复盘与成交流水同源一致")
     if broker.positions:
         for pos in broker.positions:
-            if pos.stop is None:
+            if pos.stop_loss is None:
                 bug(f"持仓 {pos.symbol} 缺止损")
-            if gap_unsafe(pos.symbol, pos.entry, broker.equity({})) and datetime.now().time() >= datetime.now().replace(hour=14, minute=50).time():
+            if gap_unsafe(pos.symbol, pos.open_price, broker.equity({})) and datetime.now().time() >= datetime.now().replace(hour=14, minute=50).time():
                 warn(f"缺口不安全品种 {pos.symbol} 在收盘保护窗后仍持仓")
     else:
         ok("当前空仓，无持仓风控缺口")

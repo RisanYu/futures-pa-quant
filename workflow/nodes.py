@@ -699,6 +699,11 @@ def portfolio(state: WorkflowState) -> dict:
         return halt_plan("交易经理的输出不是有效 JSON，本轮不调整持仓")
     else:
         summary = str(parsed.get("summary") or "")
+        src_map = {}
+        for grp in ("long_candidates", "short_candidates"):
+            for c in state.get(grp) or []:
+                if c.get("品种") in CODES:
+                    src_map[CODES[c["品种"]]] = c.get("信号源") or "pa"
         for item in parsed.get("targets") or []:
             if not isinstance(item, dict) or item.get("symbol") not in CODES:
                 continue
@@ -713,7 +718,10 @@ def portfolio(state: WorkflowState) -> dict:
             entry_px = prices.get(code)
             if not entry_px:
                 continue
-            r_stop, r_target, r_ok, r_why, _ = entry_plan.refine_plan(code, "long" if lots > 0 else "short", entry_px, _plan_levels(state, code))
+            r_stop, r_target, r_ok, r_why, _ = entry_plan.refine_plan(
+                code, "long" if lots > 0 else "short", entry_px, _plan_levels(state, code),
+                allow_no_target=src_map.get(code) in ("tail", "reentry", "baseline") or "盘中" not in (state.get("pa_mode") or ""),
+                atr_period="D1" if src_map.get(code) in ("tail", "reentry", "baseline") else "15")
             if not r_ok:
                 gate_rejected.append({"品种": item["symbol"], "类型": "立即入场", "原因": r_why})
                 continue
@@ -746,7 +754,10 @@ def portfolio(state: WorkflowState) -> dict:
                 continue
             if entry <= 0:
                 continue
-            r_stop, r_target, r_ok, r_why, _ = entry_plan.refine_plan(CODES[item["symbol"]], "long" if sign > 0 else "short", entry, _plan_levels(state, CODES[item["symbol"]]))
+            r_stop, r_target, r_ok, r_why, _ = entry_plan.refine_plan(
+                CODES[item["symbol"]], "long" if sign > 0 else "short", entry, _plan_levels(state, CODES[item["symbol"]]),
+                allow_no_target=src_map.get(CODES[item["symbol"]]) in ("tail", "reentry", "baseline") or "盘中" not in (state.get("pa_mode") or ""),
+                atr_period="D1" if src_map.get(CODES[item["symbol"]]) in ("tail", "reentry", "baseline") else "15")
             if not r_ok:
                 gate_rejected.append({"品种": item["symbol"], "类型": item["order_type"], "原因": r_why})
                 continue
