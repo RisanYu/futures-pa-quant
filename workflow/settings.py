@@ -75,8 +75,10 @@ ENTRY_CONFIRM_PERIOD = "1"
 VOL_BAND_LOW = 0.002        # ATR/价 下限：太死的水不做
 VOL_BAND_HIGH = 0.012       # 上限：太疯的水不做
 TAIL_EXIT_DAYS = 40         # 无目标尾巴单持有上限（日线根数），到点市价离场
-# 单笔风险帽（人工批准 2026-12-15）：替代12%风险墙放行；连亏承受力优先于频率
-PER_TRADE_RISK_CAP_PCT = 0.02
+# 单笔风险帽：模拟盘与实盘统一12%墙（2026-12-16 人工批准：2%帽在5000本金下数学保证零成交，
+# "按兵不动就是最大的亏损"）。生存锁改由保本线停手+人工恢复承担，而非事先禁止交易。
+PER_TRADE_RISK_CAP_PCT = 0.12
+LIVE_PER_TRADE_RISK_CAP_PCT = 0.12
 REENTRY_ENABLED = True      # 止损后趋势未坏+回踩MA20再入场（离线 e=0.281）
 # 持仓管理（B8，锁定常量）：默认OFF，离线配对≥30对证明有效后人工 promote（单向）
 POSITION_MGMT_ENABLED = False

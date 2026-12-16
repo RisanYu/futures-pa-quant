@@ -40,12 +40,14 @@ def main():
                         max_lots=real.max_lots, equity=real.equity,
                         round_trip_cost=real.round_trip_cost, required_margin=real.required_margin)
     lim = position_limits(b, "fg", 856.0, 856.0 - 17.1, 5502.0, {})
-    check("5502权益 fg风险342>帽110 拒绝", lim["max_lots"] == 0 and "需权益" in lim["reason"])
+    check("模拟盘12%墙 5502 fg风险342<=660 放行", lim["max_lots"] >= 1)
+    limc = position_limits(b, "fg", 856.0, 856.0 - 17.1, 5502.0, {}, cap_pct=0.02)
+    check("实盘2%帽 5502 fg342>110 拒绝+需权益", limc["max_lots"] == 0 and "需权益" in limc["reason"])
     b2 = SimpleNamespace(positions=[], cash=16000.0, instruments=real.instruments,
                          max_lots=real.max_lots, equity=real.equity,
                          round_trip_cost=real.round_trip_cost, required_margin=real.required_margin)
-    lim2 = position_limits(b2, "fg", 856.0, 856.0 - 17.1, 20000.0, {})
-    check("20000权益 帽400>=342 放行1手", lim2["max_lots"] >= 1)
+    lim2 = position_limits(b2, "fg", 856.0, 856.0 - 17.1, 20000.0, {}, cap_pct=0.02)
+    check("实盘2%帽 20000权益 帽400>=342 放行1手", lim2["max_lots"] >= 1)
 
     df = hist_pull()
     fill = [{"time": (datetime.now() - timedelta(days=2)).isoformat(timespec="seconds"),

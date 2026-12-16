@@ -373,11 +373,15 @@ def _screen(state: WorkflowState, direction: str) -> list[dict]:
 
         if ablation.effective_role() == "explanation":
             # LLM 仅解释层：候选来自规则信号源，PA 结论只作解释附件
-            # 收盘日线用波动率带尾巴源（无目标+40天时间止损）；盘中沿用突破基线
-            daily_mode = "盘中" not in (state.get("pa_mode") or "")
-            b = ablation.baseline_tail(code, _read(code)) if daily_mode else ablation.baseline_decision(code, _read(code))
-            if daily_mode and not b.get("direction"):
-                b = ablation.reentry_signal(code, _read(code), equity) or b
+            # 尾巴/再入场为日线级信号：盘中时段也执行（时效26h），不再因20分钟时效过期而错过
+            b = ablation.baseline_tail(code, _read(code))
+            src = "tail"
+            if not b.get("direction"):
+                r = ablation.reentry_signal(code, _read(code), equity)
+                if r:
+                    b, src = r, "reentry"
+            if not b.get("direction") and "盘中" in (state.get("pa_mode") or ""):
+                b, src = ablation.baseline_decision(code, _read(code)), "baseline"
             decision = {
                 **pa,
                 "direction": b["direction"],
@@ -385,6 +389,7 @@ def _screen(state: WorkflowState, direction: str) -> list[dict]:
                 "stop_loss": b.get("stop"),
                 "take_profit": b.get("target"),
                 "trade_confidence": pa.get("trade_confidence"),
+                "source": src,
                 "reasoning": f"基线:{b['reason']}｜LLM解释:{pa.get('reasoning') or ''}",
             }
         else:
@@ -401,7 +406,8 @@ def _screen(state: WorkflowState, direction: str) -> list[dict]:
                 age_min = (datetime.now() - datetime.fromisoformat(decision["analyzed_at"])).total_seconds() / 60
             except ValueError:
                 age_min = None
-        max_age = 20 if "盘中" in (state.get("pa_mode") or "") else 60 * 26
+        daily_src = decision.get("source") in ("tail", "reentry", "baseline")
+        max_age = 20 if ("盘中" in (state.get("pa_mode") or "") and not daily_src) else 60 * 26
         if age_min is not None and age_min > max_age:
             continue
         sign = 1 if direction == "long" else -1
@@ -410,7 +416,7 @@ def _screen(state: WorkflowState, direction: str) -> list[dict]:
         plan_ref = float(limit_px) if limit_px else prices[code]
         r_stop, r_target, r_ok, r_why, r_metrics = entry_plan.refine_plan(
             code, direction, plan_ref, _plan_levels(state, code),
-            allow_no_target="盘中" not in (state.get("pa_mode") or ""))
+            allow_no_target=daily_src or "盘中" not in (state.get("pa_mode") or ""))
         if r_ok:
             stop_px, tp_px = r_stop, r_target
         else:
@@ -456,6 +462,7 @@ def _screen(state: WorkflowState, direction: str) -> list[dict]:
                 "盈亏比": gate_metrics.get("盈亏比"),
                 "目标金额": gate_metrics.get("目标金额"),
                 "摩擦门槛": "通过" if gate_ok else gate_reason,
+                "信号源": decision.get("source") or "pa",
                 "入场精修": r_metrics if r_ok else {"拒绝": r_why},
                 "当前持仓手数": _signed_lots(broker, code),
             }
@@ -584,7 +591,7 @@ def _rule_manager(state: WorkflowState, broker, prices: dict, groups: dict) -> d
                 entry = float(prices[code])
             stop, target, ok, why, _ = entry_plan.refine_plan(
                 code, "long" if sign > 0 else "short", entry, levels,
-                allow_no_target="盘中" not in (state.get("pa_mode") or ""))
+                allow_no_target=item.get("信号源") in ("tail", "reentry", "baseline") or "盘中" not in (state.get("pa_mode") or ""))
             if not ok:
                 notes.append(f"{name}:{why}")
                 continue

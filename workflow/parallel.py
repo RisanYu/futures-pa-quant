@@ -19,6 +19,7 @@ from .settings import (
     LIVE_INITIAL_CASH,
     LIVE_MAX_LOTS_POST_PROOF,
     LIVE_MAX_LOTS_PRE_PROOF,
+    LIVE_PER_TRADE_RISK_CAP_PCT,
     ROOT,
     STATE_DIR,
     UNIVERSE,
@@ -123,7 +124,8 @@ def mirror_live(state: dict, sim_orders: list) -> dict:
                 continue
             stop, tp = o.get("止损价"), o.get("止盈价")
             limits = position_limits(lb, code, price, stop or price * 0.98, lb.equity(prices), prices,
-                                     floor=LIVE_FLOOR, principal=LIVE_INITIAL_CASH)
+                                     floor=LIVE_FLOOR, principal=LIVE_INITIAL_CASH,
+                                     cap_pct=LIVE_PER_TRADE_RISK_CAP_PCT)
             target = max(-limits["max_lots"], min(limits["max_lots"], target))
             if target == cur:
                 continue

@@ -146,7 +146,7 @@ def choose_leverage(conf, rollout_rec, requested, equity: float, margin_room: fl
 
 def position_limits(broker: PaperBroker, code: str, price: float, stop, equity: float, prices: dict | None = None,
                     floor: float | None = None, principal: float | None = None,
-                    leverage: float | None = None) -> dict:
+                    leverage: float | None = None, cap_pct: float | None = None) -> dict:
     """按风险预算、总杠杆和可用资金算出最多能开几手。"""
     prices = prices or {}
     inst = broker.instruments[code]
@@ -155,8 +155,9 @@ def position_limits(broker: PaperBroker, code: str, price: float, stop, equity: 
     per_lot_notional = price * inst.multiplier
     per_lot_margin = price * inst.margin_rate * inst.multiplier + inst.fee_per_lot
 
-    # 单笔风险帽：每笔风险不得超过权益×有效帽（帽=min(12%墙, 2%单笔帽)），先于预算/名义/保证金
-    wall = equity * min(MIN_LOT_RISK_PCT, PER_TRADE_RISK_CAP_PCT)
+    # 单笔风险帽：模拟盘默认12%墙；实盘镜像传 cap_pct=2% 生存优先
+    eff_cap = min(MIN_LOT_RISK_PCT, PER_TRADE_RISK_CAP_PCT if cap_pct is None else cap_pct)
+    wall = equity * eff_cap
     risk_room = max(0.0, min(risk_budget(equity, floor, principal) - open_risk(broker, prices, exclude=code), wall))
     risk_lots = int(risk_room // per_lot_risk) if per_lot_risk > 0 else 0
     # 最小一手：单手续损≤有效风险帽 时至少允许1手
@@ -183,7 +184,7 @@ def position_limits(broker: PaperBroker, code: str, price: float, stop, equity: 
     else:
         reasons = []
         if risk_lots <= 0:
-            reasons.append(f"风险预算/单笔帽不足：可亏额度 {risk_room:.0f} 元、单笔帽 {wall:.0f} 元，一手止损需 {per_lot_risk:.0f} 元（需权益≥{per_lot_risk / min(MIN_LOT_RISK_PCT, PER_TRADE_RISK_CAP_PCT):.0f}）")
+            reasons.append(f"风险预算/单笔帽不足：可亏额度 {risk_room:.0f} 元、单笔帽 {wall:.0f} 元，一手止损需 {per_lot_risk:.0f} 元（需权益≥{per_lot_risk / eff_cap:.0f}）")
         if leverage_lots <= 0:
             reasons.append(f"总杠杆 {lev:g} 倍不足一手：一手名义 {per_lot_notional:.0f} 元，可用额度 {leverage_room:.0f} 元")
         if margin_lots <= 0:
