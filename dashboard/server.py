@@ -204,20 +204,30 @@ def _snapshot() -> dict:
     }
 
 
-def _kline(code: str, limit: int = 150) -> dict:
+def _kline(code: str, limit: int = 150, tf: str = "D1") -> dict:
     import pandas as pd
 
     if code not in BY_CODE:
         return {"error": "unknown code"}
+    if tf not in ("D1", "15", "1"):
+        tf = "D1"
     try:
-        df = pd.read_parquet(DATA_DIR / f"{code}_D1.parquet").tail(limit)
+        if tf == "D1":
+            df = pd.read_parquet(DATA_DIR / f"{code}_D1.parquet").tail(limit)
+        else:
+            from workflow import store
+
+            df = store.load_candles(code, tf)
+            if df is None or df.empty:
+                return {"error": "no data"}
+            df = df.tail(limit)
     except OSError:
         return {"error": "no data"}
     bars = [
         {"t": int(r.time) * 1000, "o": float(r.open), "h": float(r.high), "l": float(r.low), "c": float(r.close), "v": float(r.tick_volume)}
         for r in df.itertuples()
     ]
-    return {"code": code, "name": BY_CODE[code].name, "bars": bars}
+    return {"code": code, "name": BY_CODE[code].name, "bars": bars, "tf": tf}
 
 
 def _trades() -> dict:
@@ -389,7 +399,9 @@ class Handler(BaseHTTPRequestHandler):
         elif self.path.startswith("/api/kline"):
             query = parse_qs(urlparse(self.path).query)
             code = (query.get("code") or [""])[0]
-            body = json.dumps(_kline(code), ensure_ascii=False).encode("utf-8")
+            tf = (query.get("tf") or ["D1"])[0]
+            limit = 300 if tf in ("15", "1") else 150
+            body = json.dumps(_kline(code, limit=limit, tf=tf), ensure_ascii=False).encode("utf-8")
             content_type = "application/json; charset=utf-8"
         elif self.path.startswith("/api/trades"):
             body, content_type = json.dumps(_trades(), ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8"

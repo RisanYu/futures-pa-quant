@@ -145,8 +145,9 @@
   </section>
 
   <section class="glass table-card">
-    <h2>K线与操作<select id="symbolSel" class="sel"></select></h2>
+    <h2>K线与操作<select id="symbolSel" class="sel"></select><select id="tfSel" class="sel"><option value="D1">日线</option><option value="15" selected>15分</option><option value="1">1分</option></select></h2>
     <canvas id="kline"></canvas>
+    <div id="ktip" style="display:none;position:fixed;z-index:50;pointer-events:none;background:#0b0e14;border:1px solid #2a3140;color:#e8ecf5;font-size:12px;padding:6px 8px;border-radius:6px;max-width:280px"></div>
     <div class="empty" id="klineInfo">加载中…</div>
     <h2 style="margin:18px 0 10px">最近操作</h2>
     <table id="trades">
@@ -319,6 +320,7 @@
   const kctx = klineCanvas.getContext("2d");
   let kline = null;
   let klineCode = "";
+  let klineHits = [];
   let lastAccount = null;
   let tradesData = { fills: [], pending: [] };
 
@@ -335,6 +337,7 @@
       const posCode = ((lastAccount && lastAccount.positions) || [])[0];
       symbolSel.value = (posCode && posCode.code) || list[0].code;
       symbolSel.onchange = loadKline;
+      tfSel.onchange = loadKline;
       await loadKline();
     } catch (error) {}
   }
@@ -344,7 +347,7 @@
     if (!code) return;
     klineCode = code;
     try {
-      kline = await (await fetch(`/api/kline?code=${code}`, { cache: "no-store" })).json();
+      kline = await (await fetch(`/api/kline?code=${code}&tf=${tfSel.value}`, { cache: "no-store" })).json();
       drawKline();
     } catch (error) {}
   }
@@ -392,7 +395,15 @@
       $("klineInfo").textContent = (kline && kline.error) || "暂无K线";
       return;
     }
-    const bars = kline.bars;
+    let bars = kline.bars;
+    const fillsHere = (tradesData.fills || []).filter((f) => f.code === klineCode);
+    // 成交集中在尾部时自动聚焦到首笔成交前20根，让标记 spread 开
+    if (fillsHere.length) {
+      const firstT = Math.min.apply(null, fillsHere.map((f) => Date.parse(f.iso || "")).filter((t) => !isNaN(t)));
+      let firstIdx = bars.findIndex((b) => b.t >= firstT);
+      if (firstIdx < 0) firstIdx = bars.length - 1;
+      if (firstIdx > 20) bars = bars.slice(firstIdx - 20);
+    }
     let lo = Math.min.apply(null, bars.map((b) => b.l));
     let hi = Math.max.apply(null, bars.map((b) => b.h));
     const overlays = [];
@@ -401,7 +412,6 @@
       if (pos.stop_loss) overlays.push({ price: pos.stop_loss, color: "#f59e0b", label: "止损" });
       if (pos.take_profit) overlays.push({ price: pos.take_profit, color: "#38bdf8", label: "止盈" });
     }
-    const fillsHere = (tradesData.fills || []).filter((f) => f.code === klineCode);
     fillsHere.filter((f) => f.action.indexOf("开") === 0).forEach((f) => {
       overlays.push({ price: f.price, color: f.action.indexOf("多") >= 0 ? "rgba(255,107,107,0.30)" : "rgba(52,211,153,0.30)", label: "" });
     });
@@ -445,7 +455,8 @@
         kctx.fillText(o.label, padL + 2, y(o.price) - 3);
       }
     });
-    // ===== 成交标记：开多用红色▲、开空用绿色▼、平仓用灰方块，标注手数与杠杆 =====
+    // ===== 成交标记：本体钉在成交价，标签走独立竖排槽位+引线，避免挤成一团 =====
+    klineHits = [];
     const marked = fillsHere
       .map((f) => {
         const fd = Date.parse(f.iso || "");
@@ -455,46 +466,83 @@
         }
         return { f, idx };
       })
-      .filter((m) => m.idx >= 0);
-    const stack = {};
-    marked.forEach((m) => { m.row = stack[m.idx] = (stack[m.idx] || 0) + 1; m.row -= 1; });
-    kctx.textAlign = "center";
+      .filter((m) => m.idx >= 0)
+      .sort((a, b) => a.idx - b.idx || Date.parse(a.f.iso || "") - Date.parse(b.f.iso || ""));
+    const lanes = [];
+    const claimLane = (prefer) => {
+      let ly = prefer;
+      for (let guard = 0; guard < 80; guard++) {
+        if (!lanes.some((r) => Math.abs(r - ly) < 14)) break;
+        ly += 14;
+        if (ly > h - padB - 4) ly = padT + 6;
+      }
+      lanes.push(ly);
+      return ly;
+    };
     kctx.font = "10px 'Segoe UI','Microsoft YaHei',sans-serif";
     marked.forEach((m) => {
       const f = m.f;
-      const b = bars[m.idx];
       const cx = x(m.idx);
+      const cy = y(f.price);
       const isOpen = f.action.indexOf("开") === 0;
       const isLong = f.action.indexOf("多") >= 0;
-      const color = isLong ? "#ff6b6b" : "#34d399";
+      const color = isOpen ? (isLong ? "#ff6b6b" : "#34d399") : "rgba(232,236,245,0.9)";
       const levText = f.leverage ? (f.leverage <= 1 ? "无杠杆" : f.leverage.toFixed(1) + "倍") : "";
-      const label = (isOpen ? (isLong ? "多" : "空") + f.volume + "手 " : "平" + f.volume + "手 ") + levText;
-      const nearRight = cx > w - padR - 70;
-      kctx.textAlign = nearRight ? "right" : "center";
-      const lx = nearRight ? Math.min(cx + 10, w - padR - 2) : cx;
+      const label = `${f.action}${f.volume}手 ${levText} ${(f.iso || "").slice(11, 16)}`;
+      kctx.fillStyle = color;
       if (isOpen) {
-        const yBase = isLong ? y(b.l) + 14 + m.row * 32 : y(b.h) - 14 - m.row * 32;
         const dir = isLong ? 1 : -1;
-        kctx.fillStyle = color;
         kctx.beginPath();
-        kctx.moveTo(cx, yBase);
-        kctx.lineTo(cx - 6, yBase + 10 * dir);
-        kctx.lineTo(cx + 6, yBase + 10 * dir);
+        kctx.moveTo(cx, cy + 6 * dir);
+        kctx.lineTo(cx - 5, cy + 14 * dir);
+        kctx.lineTo(cx + 5, cy + 14 * dir);
         kctx.closePath();
         kctx.fill();
-        kctx.fillText(label, lx, yBase + (isLong ? 24 : -16) * 1);
       } else {
-        const yBase = y(f.price) + (isLong ? -18 : 18) - m.row * 18;
-        kctx.fillStyle = "rgba(232,236,245,0.85)";
-        kctx.fillRect(cx - 4, yBase - 4, 8, 8);
-        kctx.fillText(label, lx, yBase + (isLong ? -8 : 16));
+        kctx.fillRect(cx - 4, cy - 4, 8, 8);
       }
+      const ly = claimLane(isOpen ? (isLong ? cy + 26 : cy - 26) : cy - 18);
+      const tw = kctx.measureText(label).width;
+      let lx = cx + 8;
+      kctx.textAlign = "left";
+      if (lx + tw > w - padR - 2) { lx = cx - 8; kctx.textAlign = "right"; }
+      kctx.strokeStyle = "rgba(232,236,245,0.35)";
+      kctx.setLineDash([2, 3]);
+      kctx.beginPath();
+      kctx.moveTo(cx, cy);
+      kctx.lineTo(lx, ly);
+      kctx.stroke();
+      kctx.setLineDash([]);
+      kctx.fillStyle = color;
+      kctx.fillText(label, lx, ly + 3);
+      klineHits.push({ cx, cy, lx, ly, tw, align: kctx.textAlign, f });
     });
 
     const last = bars[bars.length - 1];
     const chg = ((last.c / bars[0].o - 1) * 100).toFixed(2);
-    $("klineInfo").textContent = `${kline.name}｜共 ${bars.length} 根日线｜收盘 ${fmt(last.c)}（区间 ${chg}%）`;
+    const tfName = { D1: "日线", 15: "15分", 1: "1分" }[kline.tf || "D1"];
+    const sameBar = marked.length > 1 && marked.every((m) => m.idx === marked[0].idx);
+    $("klineInfo").textContent = `${kline.name}｜${tfName}｜共 ${bars.length} 根｜收盘 ${fmt(last.c)}（区间 ${chg}%）｜悬停标记看成交明细` + (sameBar ? "｜成交集中在同一根K线，切15分/1分看具体位置" : "");
   }
+
+  klineCanvas.addEventListener("mousemove", (ev) => {
+    const rect = klineCanvas.getBoundingClientRect();
+    const mx = ev.clientX - rect.left, my = ev.clientY - rect.top;
+    const tip = $("ktip");
+    const hit = klineHits.find((h) => {
+      const nearMark = Math.abs(mx - h.cx) < 10 && Math.abs(my - h.cy) < 14;
+      const lx0 = h.align === "right" ? h.lx - h.tw : h.lx;
+      const nearLabel = mx >= lx0 - 2 && mx <= lx0 + h.tw + 2 && Math.abs(my - h.ly) < 8;
+      return nearMark || nearLabel;
+    });
+    if (!hit) { tip.style.display = "none"; return; }
+    const f = hit.f;
+    tip.innerHTML = `<b>${f.name} ${f.action}${f.volume}手</b><br>时间 ${f.time}<br>价格 ${fmt(f.price)}｜杠杆 ${f.leverage == null ? "—" : f.leverage.toFixed(2)}<br>盈亏 ${f.pnl == null ? "—" : fmt(f.pnl, 1)}｜费用 ${fmt(f.fee, 1)}<br><span style="color:#9aa4b2">${(f.reason || "").slice(0, 90)}</span>`;
+    tip.style.display = "block";
+    tip.style.left = Math.min(ev.clientX + 14, window.innerWidth - 300) + "px";
+    tip.style.top = (ev.clientY + 12) + "px";
+  });
+  klineCanvas.addEventListener("mouseleave", () => { $("ktip").style.display = "none"; });
 
   tick();
   setInterval(tick, 3000);
