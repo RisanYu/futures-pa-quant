@@ -59,7 +59,7 @@
   <section class="stats" id="stats"></section>
 
   <section class="glass table-card" style="margin-bottom:16px">
-    <h2>AI 练习热力图 <span class="muted" style="font-weight:400;font-size:12px">（品种 × 星期胜率，来自夜间 AI 练习）</span></h2>
+    <h2>AI 练习热力图 <span class="muted" style="font-weight:400;font-size:12px">（品种 × 星期胜率，夜间练习假设交易，按场景去重；练习=带止盈目标+10根日线，实盘尾巴单=无目标+40天时间止损，口径不同不可直接对比；n&lt;5 的格子仅供参考）</span></h2>
     <div id="heat"><div class="empty">暂无数据，夜间 AI 练习启用后生成。</div></div>
   </section>
 
@@ -153,7 +153,9 @@ async function loadHeat() {
     const cells = (data.cells||[]).map(c => {
       const wr = c.win_rate;
       const bg = wr==null ? "rgba(255,255,255,0.05)" : wr>=55 ? "rgba(255,107,107,0.28)" : wr>=45 ? "rgba(251,191,36,0.20)" : "rgba(52,211,153,0.22)";
-      return `<div class="heatcell" style="background:${bg}">${c.name} · ${c.bucket}<b>${wr==null?"—":wr+"%"}</b><span class="muted">${c.n} 笔 · 均盈亏 ${fmt(c.avg_pnl,0)}</span></div>`;
+      const thin = c["样本不足"] ? "opacity:0.55;" : "";
+      const tag = c["样本不足"] ? " · 样本不足" : "";
+      return `<div class="heatcell" style="background:${bg};${thin}">${c.name} · ${c.bucket}<b>${wr==null?"—":wr+"%"}</b><span class="muted">${c.n} 笔${tag} · 均盈亏 ${fmt(c.avg_pnl,0)}</span></div>`;
     }).join("");
     if (cells) document.getElementById("heat").innerHTML = cells;
   } catch(e) {}

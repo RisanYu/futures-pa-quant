@@ -140,13 +140,21 @@ def evaluate(row: dict, cache: dict | None = None) -> dict:
 
 
 def build_heatmap() -> dict:
-    """品种 × 星期 的练习胜率热力图（来自夜间 AI 练习的假设交易）。"""
+    """品种 × 星期 的练习胜率热力图（夜间练习的假设交易，按场景去重）。
+
+    注意：练习用"带止盈目标 + 10根日线"口径，实盘尾巴单不设目标、40天时间止损，
+    两者不是同一策略，热力图不能当作实盘预期。
+    """
     rows = store.query(
-        """SELECT code, CAST(strftime('%w', scenario_ts, 'unixepoch', 'localtime') AS INTEGER) AS wd,
-                  COUNT(*) AS n, SUM(CASE WHEN pnl > 0 THEN 1 ELSE 0 END) AS wins, AVG(pnl) AS avg_pnl
-           FROM practice
-           WHERE pnl IS NOT NULL AND exit_kind NOT IN ('不下单', '未成交', '分析失败', '无后续K线')
-           GROUP BY code, wd"""
+        """WITH dedup AS (
+               SELECT code, scenario_ts, direction, kind, pnl,
+                      CAST(strftime('%w', scenario_ts, 'unixepoch', 'localtime') AS INTEGER) AS wd
+               FROM practice
+               WHERE pnl IS NOT NULL AND exit_kind NOT IN ('不下单', '未成交', '分析失败', '无后续K线')
+               GROUP BY code, scenario_ts, direction, kind
+           )
+           SELECT code, wd, COUNT(*) AS n, SUM(CASE WHEN pnl > 0 THEN 1 ELSE 0 END) AS wins, AVG(pnl) AS avg_pnl
+           FROM dedup GROUP BY code, wd"""
     )
     weekdays = ("周日", "周一", "周二", "周三", "周四", "周五", "周六")
     cells = [
@@ -154,12 +162,13 @@ def build_heatmap() -> dict:
             "code": r["code"], "name": store.NAMES.get(r["code"], r["code"]),
             "bucket": weekdays[r["wd"]], "n": r["n"],
             "win_rate": round(r["wins"] / r["n"] * 100, 1), "avg_pnl": round(r["avg_pnl"], 1),
+            "样本不足": r["n"] < 5,
         }
         for r in rows
     ]
     cells.sort(key=lambda c: (c["code"], (weekdays.index(c["bucket"]) + 6) % 7))
     total = sum(c["n"] for c in cells)
-    return {"cells": cells, "total": total}
+    return {"cells": cells, "total": total, "口径提示": "练习=带止盈目标+10根日线；实盘尾巴单=无目标+40天时间止损，二者不可直接对比"}
 
 
 def real_trades() -> list[dict]:
