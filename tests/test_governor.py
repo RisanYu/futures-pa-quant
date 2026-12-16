@@ -1,4 +1,4 @@
-"""token 节流阀测试：空仓无波动跳过、超预算停常规、连续无动作拉长间隔减品种。"""
+"""节流阀测试：空仓无波动跳过、连续无动作拉长间隔减品种；日预算已取消(2026-12-16)不再gate。"""
 from __future__ import annotations
 
 import sys
@@ -40,7 +40,7 @@ def main():
          mock.patch("workflow.token_cost.today_total", return_value=99.0), \
          mock.patch("builtins.open", mock.mock_open(read_data="[]")):
         mode, pa, iv = rs.governor(0, snap)
-        check("超预算无急变→skip", mode == "skip", mode)
+        check("预算已取消: 高token不再gate, streak0→run", mode == "run", mode)
     with mock.patch.object(rs, "md_live_prices", return_value={"fg": 900.0}), \
          mock.patch("workflow.risk.make_broker", return_value=FakeBroker([])), \
          mock.patch("workflow.token_cost.today_total", return_value=99.0), \

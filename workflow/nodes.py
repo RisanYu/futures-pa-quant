@@ -416,7 +416,8 @@ def _screen(state: WorkflowState, direction: str) -> list[dict]:
         plan_ref = float(limit_px) if limit_px else prices[code]
         r_stop, r_target, r_ok, r_why, r_metrics = entry_plan.refine_plan(
             code, direction, plan_ref, _plan_levels(state, code),
-            allow_no_target=daily_src or "盘中" not in (state.get("pa_mode") or ""))
+            allow_no_target=daily_src or "盘中" not in (state.get("pa_mode") or ""),
+            atr_period="D1" if daily_src else "15")
         if r_ok:
             stop_px, tp_px = r_stop, r_target
         else:
@@ -424,11 +425,11 @@ def _screen(state: WorkflowState, direction: str) -> list[dict]:
         limits = position_limits(broker, code, plan_ref, plan_ref * (1 - sign * STOP_DISTANCE_PCT), equity, prices)
         gate_ok, gate_reason, gate_metrics = _reward_gate(broker, code, plan_ref, stop_px, tp_px)
         try:
-            paths = ROLLOUT_PATHS_INTRADAY if "盘中" in (state.get("pa_mode") or "") else ROLLOUT_PATHS_DAILY
-            # rollout 的路径分布必须与决策周期一致：盘中候选用日线波动会把紧止损几乎必判打穿
-            df = store.load_candles(code, INTRADAY_PERIOD) if "盘中" in (state.get("pa_mode") or "") else None
+            # 评估周期跟信号源尺度：日线级信号用D1×40根（与离线实验一致），PA盘中信号用15m×10根
+            paths = ROLLOUT_PATHS_INTRADAY if ("盘中" in (state.get("pa_mode") or "") and not daily_src) else ROLLOUT_PATHS_DAILY
+            df = store.load_candles(code, INTRADAY_PERIOD) if ("盘中" in (state.get("pa_mode") or "") and not daily_src) else None
             plan = rollout_symbol(code, direction, prices[code], stop_px, tp_px, limit_px,
-                                  RolloutParams(paths=paths, horizon=TAIL_EXIT_DAYS if ("盘中" not in (state.get("pa_mode") or "") and tp_px is None) else 10), df=df)
+                                  RolloutParams(paths=paths, horizon=TAIL_EXIT_DAYS if daily_src else 10), df=df)
         except Exception as exc:  # noqa: BLE001
             plan = {"error": f"{type(exc).__name__}: {exc}"}
         candidates.append(
@@ -591,7 +592,8 @@ def _rule_manager(state: WorkflowState, broker, prices: dict, groups: dict) -> d
                 entry = float(prices[code])
             stop, target, ok, why, _ = entry_plan.refine_plan(
                 code, "long" if sign > 0 else "short", entry, levels,
-                allow_no_target=item.get("信号源") in ("tail", "reentry", "baseline") or "盘中" not in (state.get("pa_mode") or ""))
+                allow_no_target=item.get("信号源") in ("tail", "reentry", "baseline") or "盘中" not in (state.get("pa_mode") or ""),
+                atr_period="D1" if item.get("信号源") in ("tail", "reentry", "baseline") else "15")
             if not ok:
                 notes.append(f"{name}:{why}")
                 continue

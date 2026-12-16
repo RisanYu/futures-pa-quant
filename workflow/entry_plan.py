@@ -33,13 +33,14 @@ def atr(code: str, period: str = "15", n: int = ENTRY_ATR_N) -> float | None:
     return value if value > 0 else None
 
 
-def refine_plan(code: str, direction: str, entry: float, levels: dict, allow_no_target: bool = False) -> tuple[float | None, float | None, bool, str, dict]:
+def refine_plan(code: str, direction: str, entry: float, levels: dict, allow_no_target: bool = False,
+                atr_period: str = "15") -> tuple[float | None, float | None, bool, str, dict]:
     """返回 (止损, 目标, 是否可用, 拒绝原因, 指标)。止损=ATR×倍数且不超过2%上限；目标=方向侧最近合格结构位。"""
     inst = BY_CODE.get(code)
     if inst is None or not entry or entry <= 0:
         return None, None, False, "未知品种或入场价无效", {}
     sign = 1 if direction == "long" else -1
-    a = atr(code)
+    a = atr(code, atr_period)
     if a is None:
         return None, None, False, "分钟K线不足，无法计算ATR", {}
     tick = inst.price_tick
