@@ -198,6 +198,10 @@ def build_review(days: int = 14, limit: int = 400) -> dict:
     rollout = [i for i in done if i.get("rollout_hit") is not None]
     rt = real_trades()
     wins = sum(1 for t in rt if t["pnl"] > 0)
+    win_pnl = [t["pnl"] for t in rt if t["pnl"] > 0]
+    loss_pnl = [t["pnl"] for t in rt if t["pnl"] <= 0]
+    avg_win = sum(win_pnl) / len(win_pnl) if win_pnl else 0.0
+    avg_loss = sum(loss_pnl) / len(loss_pnl) if loss_pnl else 0.0
     return {
         "days": days,
         "horizon": HORIZON,
@@ -207,6 +211,10 @@ def build_review(days: int = 14, limit: int = 400) -> dict:
             "等待后续K线": sum(1 for i in items if i["status"] == "等待后续K线"),
             "实际开仓": len(rt),
             "开仓胜率": round(wins / len(rt) * 100, 1) if rt else None,
+            "平均盈利": round(avg_win, 1),
+            "平均亏损": round(avg_loss, 1),
+            "盈亏比": round(avg_win / abs(avg_loss), 2) if avg_loss else None,
+            "单笔期望": round(sum(t["pnl"] for t in rt) / len(rt), 1) if rt else None,
             "实际净盈亏": round(sum(t["pnl"] for t in rt), 1) if rt else 0.0,
             "经理跳过": len(skipped),
             "躲过亏损": sum(1 for i in skipped if i["hyp_pnl"] < 0),

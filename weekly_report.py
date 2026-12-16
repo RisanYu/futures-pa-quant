@@ -42,6 +42,13 @@ def build() -> dict:
             if f.get("reason") in ("stop_loss", "实时止损"):
                 stops += 1
     closed = wins + losses
+    from workflow import review
+
+    rt7 = [t for t in review.real_trades() if (t["close_time"] or "") >= cutoff]
+    win7 = [t["pnl"] for t in rt7 if t["pnl"] > 0]
+    loss7 = [t["pnl"] for t in rt7 if t["pnl"] <= 0]
+    avg_win = sum(win7) / len(win7) if win7 else 0.0
+    avg_loss = sum(loss7) / len(loss7) if loss7 else 0.0
     volume = sum(f.get("volume") or 0 for f in fills)
     slippage = sum(f.get("slippage_cost") or 0 for f in fills)
     from workflow import market_data as md
@@ -82,6 +89,10 @@ def build() -> dict:
         "fills": len(fills),
         "closed": closed,
         "win_rate": round(wins / closed * 100, 1) if closed else None,
+        "avg_win": round(avg_win, 1),
+        "avg_loss": round(avg_loss, 1),
+        "payoff_ratio": round(avg_win / abs(avg_loss), 2) if avg_loss else None,
+        "expectancy_per_trade": round(sum(t["pnl"] for t in rt7) / len(rt7), 1) if rt7 else None,
         "net_pnl": round(equity - broker.initial_cash, 1),
         "max_drawdown_pct": round(max_dd * 100, 2),
         "stop_outs": stops,
@@ -110,6 +121,7 @@ def main() -> None:
     lines = [
         f"【期货模拟盘·周度资金曲线】{datetime.now():%Y-%m-%d}",
         f"近7天成交 {r['fills']} 笔（平仓 {r['closed']}），胜率 {r['win_rate'] if r['win_rate'] is not None else '—'}%",
+        f"平均盈 {r['avg_win']:+.1f} / 平均亏 {r['avg_loss']:+.1f} 元，盈亏比 {r['payoff_ratio'] if r['payoff_ratio'] is not None else '—'}，单笔期望 {r['expectancy_per_trade'] if r['expectancy_per_trade'] is not None else '—'} 元",
         f"净盈亏 {r['net_pnl']:+.0f} 元，期末权益 {r['end_equity']:.0f} 元",
         f"最大回撤 {r['max_drawdown_pct']:.2f}%，止损 {r['stop_outs']} 次，最大连亏 {r['max_consecutive_losses']} 笔",
         f"期间最低权益 {r['min_equity']:.0f} 元，保本线 {r['floor']:.0f} 元，{'曾触及保本线' if r['floor_breached'] else '未触及保本线'}",
