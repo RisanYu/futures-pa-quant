@@ -295,7 +295,8 @@ def _training() -> dict:
     try:
         q = ("Get-CimInstance Win32_Process -Filter \"Name='python.exe' or Name='pythonw.exe' or Name='python3.13.exe' or Name='pythonw3.13.exe'\" | "
              "Where-Object { $_.CommandLine -like '*alpha_worker.py*' } | Select-Object -ExpandProperty CommandLine")
-        out = subprocess.run(["powershell", "-NoProfile", "-Command", q], capture_output=True, timeout=30).stdout.decode("gbk", "replace")
+        out = subprocess.run(["powershell", "-NoProfile", "-Command", q], capture_output=True, timeout=30,
+                             creationflags=subprocess.CREATE_NO_WINDOW).stdout.decode("gbk", "replace")
         for mm in _re.finditer(r"--data-file[ =]\S*?(\w+)_D1\.parquet", out):
             running_codes.add(mm.group(1))
     except Exception:  # noqa: BLE001

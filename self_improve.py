@@ -40,7 +40,8 @@ SUITES = [
 
 
 def run_suite(name, cmd) -> dict:
-    proc = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, timeout=600)
+    proc = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, timeout=600,
+                          creationflags=subprocess.CREATE_NO_WINDOW)
     out = (proc.stdout or "") + (proc.stderr or "")
     fails = [l.strip() for l in out.splitlines() if l.strip().startswith("[FAIL]")]
     return {"suite": name, "rc": proc.returncode, "fails": fails, "tail": out.strip().splitlines()[-3:]}

@@ -38,7 +38,8 @@ def running(keyword: str, exclude: str | None = None) -> bool:
         f"Where-Object {{ {condition} }} | Measure-Object | "
         "Select-Object -ExpandProperty Count"
     )
-    result = subprocess.run(["powershell", "-NoProfile", "-Command", query], capture_output=True, text=True, timeout=60)
+    result = subprocess.run(["powershell", "-NoProfile", "-Command", query], capture_output=True, text=True, timeout=60,
+                            creationflags=subprocess.CREATE_NO_WINDOW)
     try:
         return int((result.stdout or "0").strip()) > 0
     except ValueError:

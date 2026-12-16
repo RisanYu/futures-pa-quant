@@ -129,7 +129,8 @@ def audit_processes():
              "Get-CimInstance Win32_Process -Filter \"Name='python.exe' or Name='pythonw.exe' or Name='llama-server.exe'\" | "
              "ForEach-Object { $_.CommandLine }")
     out = subprocess.run(["powershell", "-NoProfile", "-Command", query], capture_output=True, text=True,
-                         encoding="utf-8", errors="replace", timeout=90).stdout or ""
+                         encoding="utf-8", errors="replace", timeout=90,
+                         creationflags=subprocess.CREATE_NO_WINDOW).stdout or ""
     for role in ("run_session.py", "run_guardian.py", "run_health_monitor.py", "run_data_sync.py"):
         n = sum(1 for line in out.splitlines() if role in line)
         if n > 1:
