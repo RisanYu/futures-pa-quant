@@ -109,8 +109,7 @@ FAST_CHECK_SECONDS = 30
 # 用于积累实时夜盘经验；实盘与并行实盘镜像不受此档影响。
 NIGHT_EXPERIENCE_MODE = True
 NIGHT_EXPERIENCE_MIN_CONF = 40
-# 每日 token 预算（元）：超预算后停常规 LLM 轮，仅急变插队轮放行
-DAILY_TOKEN_BUDGET = float(os.environ.get("QUANT_DAILY_TOKEN_BUDGET", "10"))
+# 日预算已取消（2026-12-16 人工批准）：token 仍逐轮计入摩擦成本，节流只靠空仓无波动跳过+自适应间隔
 GUARDIAN_POLL_SECONDS = 3
 PENDING_TTL_MIN = 30
 PENDING_ORDERS_PATH = STATE_DIR / "pending_orders.json"

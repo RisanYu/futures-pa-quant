@@ -112,10 +112,9 @@ def _had_action() -> bool:
 
 
 def governor(streak: int, snap: dict) -> tuple[str, int, float]:
-    """token 节流阀：空仓+无波动+连续无动作→跳过LLM；超日预算→停常规轮；连续无动作→拉长间隔+减品种。"""
-    from workflow import token_cost
+    """节流阀：空仓+无波动+连续无动作→跳过LLM；连续无动作→拉长间隔+减品种。日预算已取消(2026-12-16人工)。"""
     from workflow.risk import make_broker
-    from workflow.settings import DAILY_TOKEN_BUDGET, UNIVERSE
+    from workflow.settings import UNIVERSE
 
     broker = make_broker()
     try:
@@ -124,9 +123,6 @@ def governor(streak: int, snap: dict) -> tuple[str, int, float]:
         pending = []
     live = md_live_prices([v.code for v in UNIVERSE])
     move = max((abs(p / snap[c] - 1) for c, p in live.items() if snap.get(c)), default=1.0)
-    over = token_cost.today_total() >= DAILY_TOKEN_BUDGET
-    if over and move < FAST_TRIGGER_PCT:
-        return "skip", 0, SESSION_INTERVAL_MIN
     if not broker.positions and not pending and move < 0.004 and streak >= 2:
         return "skip", 0, SESSION_INTERVAL_MIN
     pa_max = 4 if streak < 3 else 2 if streak < 6 else 1
@@ -163,7 +159,6 @@ def main() -> None:
     snap: dict = {}
     streak = 0
     cur_interval = args.interval_min
-    budget_alerted = False
     while True:
         now = datetime.now()
         if not is_trading_day(now.date()):
@@ -178,15 +173,7 @@ def main() -> None:
         if time.monotonic() - last_run >= cur_interval * 60:
             mode, pa_max, cur_interval = governor(streak, snap)
             if mode == "skip":
-                from workflow import token_cost
-                from workflow.settings import DAILY_TOKEN_BUDGET
-
-                if not budget_alerted and token_cost.today_total() >= DAILY_TOKEN_BUDGET:
-                    budget_alerted = True
-                    from workflow import notify
-
-                    notify.emit("alert", f"【token节流】今日 token 已达预算 {DAILY_TOKEN_BUDGET:.0f} 元，停常规LLM轮，仅急变插队")
-                log.info("token节流：跳过本轮LLM（streak=%d，间隔%.0f分钟）", streak, cur_interval)
+                log.info("节流：跳过本轮LLM（streak=%d，间隔%.0f分钟）", streak, cur_interval)
                 last_run = time.monotonic()
                 snap = cycle_snapshot()
                 continue
