@@ -37,13 +37,21 @@ i_volume = [1]
 def main():
     tmp = Path(tempfile.mkdtemp()) / "live.json"
     halt_backup = parallel.LIVE_HALT_PATH.read_text(encoding="utf-8") if parallel.LIVE_HALT_PATH.exists() else None
+    backend = Backend()
     try:
         with mock.patch.object(parallel, "LIVE_ACCOUNT_PATH", tmp), \
              mock.patch.object(parallel, "live_config", return_value={"enabled": True, "environment": "simnow"}), \
-             mock.patch.object(parallel, "get_backend", return_value=Backend()), \
+             mock.patch.object(parallel, "get_backend", return_value=backend), \
              mock.patch.object(store, "sync_fills", return_value=0):
             parallel.clear_live_halt()
             state = {"prices": {"fg": 860.0}}
+            bad = [
+                {"品种": "玻璃", "动作": "拒绝", "目标手数": 3, "原因": "风控可开手数为0"},
+                {"品种": "玻璃", "动作": "维持持仓", "目标手数": -1, "状态": "skip", "原因": "经理未给目标，维持持仓"},
+                {"品种": "玻璃", "动作": "开多", "目标手数": 2, "状态": "rejected", "原因": "可用资金不足"},
+            ]
+            r3 = parallel.mirror_live(state, bad)
+            check("拒绝/维持持仓/未成交不镜像到实盘", not r3.get("orders") and not r3.get("skipped") and backend.sends == 0, str(r3))
             orders = [{"品种": "玻璃", "目标手数": 3, "状态": "ok", "止损价": 856.0, "止盈价": 894.0, "原因": "t"}]
             r = parallel.mirror_live(state, orders)
             check("证据未全满实盘限1手", r["orders"] and r["orders"][0]["target"] == LIVE_MAX_LOTS_PRE_PROOF, str(r))

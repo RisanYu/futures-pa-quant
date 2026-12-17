@@ -110,7 +110,8 @@ def mirror_live(state: dict, sim_orders: list) -> dict:
         lb = live_broker()
         for o in sim_orders:
             code = CODES.get(o.get("品种"))
-            if not code or o.get("状态") not in ("ok", "partial", None):
+            # 只镜像真实成交的目标：拒绝/维持持仓/未成交一律不碰实盘
+            if not code or o.get("状态") not in ("ok", "partial") or o.get("动作") in ("拒绝", "维持持仓"):
                 continue
             sim_target = int(o.get("目标手数") or 0)
             price = prices.get(code)
