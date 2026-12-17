@@ -39,7 +39,12 @@ def ok(msg):
 def _signed_lots_at(code: str, ts: str) -> int:
     """按成交流水重建某时刻的带符号持仓手数，用于区分"维持持仓"与"订单丢失"。"""
     lots = 0
-    for f in store.query("SELECT time,action,volume FROM fills WHERE code=? AND time<=? ORDER BY time", (code, ts)):
+    seen = set()
+    for f in store.query("SELECT time,action,volume,price FROM fills WHERE code=? AND time<=? ORDER BY time", (code, ts)):
+        key = (f["time"], f["action"], f["volume"], f["price"])
+        if key in seen:
+            continue
+        seen.add(key)
         a = f["action"] or ""
         if a.startswith("open_"):
             lots += f["volume"] * (1 if a == "open_long" else -1)
@@ -96,6 +101,11 @@ def audit_money(day: str):
     blank = [f for f in fills if (f["action"] or "").startswith("close_") and not (f["reason"] or "").strip()]
     if blank:
         bug(f"平仓原因缺失 {len(blank)} 笔：{[(f['time'][11:16], f['code']) for f in blank][:6]}（亏损无法归因）")
+    dup = store.query(
+        "SELECT time,code,action,COUNT(*) n FROM fills WHERE time>=? GROUP BY time,code,action,volume,price HAVING n>1",
+        (day + "T00:00",))
+    if dup:
+        bug(f"成交流水重复 {len(dup)} 组：{[(d['time'][11:16], d['code'], d['n']) for d in dup][:6]}（盈亏/持仓重建会被算错）")
     from workflow import review
     rt = review.real_trades()
     today_rt = [t for t in rt if (t["close_time"] or "") >= day]
@@ -108,8 +118,8 @@ def audit_money(day: str):
         for pos in broker.positions:
             if pos.stop_loss is None:
                 bug(f"持仓 {pos.symbol} 缺止损")
-            if gap_unsafe(pos.symbol, pos.open_price, broker.equity({})) and datetime.now().time() >= datetime.now().replace(hour=14, minute=50).time():
-                warn(f"缺口不安全品种 {pos.symbol} 在收盘保护窗后仍持仓")
+            if gap_unsafe(pos.symbol, pos.open_price, broker.equity({})) and _contracts.flat_deadline(datetime.now()):
+                warn(f"缺口不安全品种 {pos.symbol} 在收盘保护窗内仍持仓")
     else:
         ok("当前空仓，无持仓风控缺口")
 

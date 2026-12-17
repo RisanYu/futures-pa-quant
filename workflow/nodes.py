@@ -276,6 +276,12 @@ def make_pa_node(intraday: bool = False, max_symbols: int | None = None):
     def pa_analysis(state: WorkflowState) -> dict:
         codes = _intraday_codes(state, max_symbols or INTRADAY_PA_SYMBOLS) if intraday else list(NAMES)
         mode = f"盘中{INTRADAY_PERIOD}分钟" if intraday else "收盘日线"
+        if state.get("open_fast"):
+            # 开盘快速通道：跳过PA LLM，候选仍由规则信号源产生，闸门不变
+            return {
+                "pa_decisions": {c: pa_bridge._wait_decision(c, NAMES[c], "开盘快速通道：跳过PA LLM，候选由规则信号源产生").to_dict() for c in codes},
+                "pa_mode": mode,
+            }
         if not state.get("integrity_ok", True):
             reason = "数据完整性校验未过：" + "；".join(state.get("integrity_issues") or [])[:120]
             return {
@@ -682,6 +688,10 @@ def portfolio(state: WorkflowState) -> dict:
     if not groups["做多候选"] and not groups["做空候选"] and not broker.positions:
         return {"plan": {"targets": [], "pending": [], "summary": "无候选无持仓，跳过经理LLM（省token）",
                          "usage": {"input_tokens": 0, "output_tokens": 0, "total_tokens": 0}}}
+    if state.get("open_fast"):
+        plan = _rule_manager(state, broker, prices, groups)["plan"]
+        plan["summary"] = "开盘快速通道（规则经理，跳过LLM）：" + plan["summary"]
+        return {"plan": plan}
     try:
         reply = build_llm().invoke(messages)
     except Exception as exc:  # noqa: BLE001

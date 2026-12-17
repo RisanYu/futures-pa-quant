@@ -58,11 +58,14 @@ def summarize_last_run() -> None:
     )
 
 
-def run_workflow_once(pa_max: int, poll_seconds: int) -> None:
-    log.info("开始运行工作流（盘中模式，最多 %d 个品种）", pa_max)
+def run_workflow_once(pa_max: int, poll_seconds: int, open_fast: bool = False) -> None:
+    log.info("开始运行工作流（盘中模式，最多 %d 个品种%s）", pa_max, "，开盘快速通道" if open_fast else "")
     with open(STATE_DIR / "session_workflow.log", "w", encoding="utf-8") as output:
+        cmd = [PYTHON, "-X", "utf8", str(ROOT / "run_workflow.py"), "--intraday", "--pa-max", str(pa_max)]
+        if open_fast:
+            cmd.append("--open-fast")
         process = subprocess.Popen(
-            [PYTHON, "-X", "utf8", str(ROOT / "run_workflow.py"), "--intraday", "--pa-max", str(pa_max)],
+            cmd,
             cwd=ROOT,
             stdout=output,
             stderr=subprocess.STDOUT,
@@ -159,25 +162,30 @@ def main() -> None:
     snap: dict = {}
     streak = 0
     cur_interval = args.interval_min
+    was_in_session = False
     while True:
         now = datetime.now()
         if not is_trading_day(now.date()):
             log.info("今天不是交易日，30 分钟后再检查")
+            was_in_session = False
             time.sleep(1800)
             continue
         if not in_session(now.time(), args.night):
             wait = seconds_to_next_session(now, args.night)
             log.info("不在交易时段，约 %d 分钟后进入下一时段", wait // 60)
+            was_in_session = False
             time.sleep(min(wait, 300))
             continue
+        opening = not was_in_session
+        was_in_session = True
         if time.monotonic() - last_run >= cur_interval * 60:
             mode, pa_max, cur_interval = governor(streak, snap)
-            if mode == "skip":
+            if mode == "skip" and not opening:
                 log.info("节流：跳过本轮LLM（streak=%d，间隔%.0f分钟）", streak, cur_interval)
                 last_run = time.monotonic()
                 snap = cycle_snapshot()
                 continue
-            run_workflow_once(pa_max or args.pa_max, args.poll_seconds)
+            run_workflow_once(pa_max or args.pa_max, args.poll_seconds, open_fast=opening)
             last_run = time.monotonic()
             snap = cycle_snapshot()
             streak = 0 if _had_action() else streak + 1

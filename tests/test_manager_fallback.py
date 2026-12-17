@@ -52,6 +52,17 @@ def main():
             state["long_candidates"] = [cand]
             out3 = nodes.portfolio(state)
             check("DS失败→规则经理接管而非停摆", "规则经理接管" in out3["plan"]["summary"] and not out3["plan"].get("halt"))
+        with patch.object(nodes, "build_llm", side_effect=AssertionError("开盘快速通道不应调LLM")):
+            state["open_fast"] = True
+            out4 = nodes.portfolio(state)
+            check("开盘快速通道跳过经理LLM", "开盘快速通道" in out4["plan"]["summary"] and out4["plan"]["usage"]["total_tokens"] == 0)
+            state.pop("open_fast")
+    import inspect
+
+    import run_session
+
+    src = inspect.getsource(run_session.main)
+    check("时段首轮标记opening并传open_fast", "opening = not was_in_session" in src and "open_fast=opening" in src)
     print(f"=== manager_fallback {len(FAILS)} 失败 ===")
     sys.exit(1 if FAILS else 0)
 

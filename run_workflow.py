@@ -124,11 +124,13 @@ def main() -> None:
     parser.add_argument("--train-steps", type=int, help="用指定步数重新训练全部品种的因子模型（耗时较长）")
     parser.add_argument("--intraday", action="store_true", help="盘中模式：只分析少数品种，使用 15 分钟 K 线")
     parser.add_argument("--pa-max", type=int, help="盘中模式每次最多分析几个品种")
+    parser.add_argument("--open-fast", action="store_true", help="开盘快速通道：本轮跳过PA/经理LLM，用规则信号+规则经理，闸门不变")
     args = parser.parse_args()
 
     result: dict = {}
     graph = build_graph(args.train_steps, intraday=args.intraday, pa_max=args.pa_max)
-    for update in graph.stream({}, config={"run_name": "期货智能体工作流（盘中）" if args.intraday else "期货智能体工作流"}, stream_mode="updates"):
+    initial = {"open_fast": True} if args.open_fast else {}
+    for update in graph.stream(initial, config={"run_name": "期货智能体工作流（盘中）" if args.intraday else "期货智能体工作流"}, stream_mode="updates"):
         for node, value in update.items():
             print(f"[完成] {NODE_LABELS.get(node, node)}")
             result.update(value or {})
