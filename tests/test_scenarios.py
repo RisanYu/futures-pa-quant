@@ -50,7 +50,7 @@ def case_limit_locked():
 
 
 def case_floor_liquidation():
-    b = new_broker(cash=4800)  # 权益低于保本线
+    b = new_broker(cash=floor_equity() - 100)  # 权益低于当前保本线（随本金棘轮上移）
     b.order("fg", 1, 860.0, 843.0, 894.0, "开多")
     events = enforce_caps(b, {"fg": 850.0})
     check("触保本线强制清仓", b.position("fg") is None and bool(events), f"events={len(events)}")

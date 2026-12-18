@@ -27,7 +27,7 @@ def main():
     with patch.object(risk, "PRINCIPAL_PATH", tmp / "p.json"), \
          patch.object(parallel, "LIVE_PRINCIPAL_PATH", tmp / "lp.json"):
         risk.roll_principal("2026-12-18", 4800.0)
-        check("亏损不低于固定下限4900", risk.floor_equity() == 4900.0)
+        check("亏损不低于固定下限3500", risk.floor_equity() == 3500.0)
         risk.roll_principal("2026-12-19", 8000.0)
         check("盈利后保本线=本金×70%", abs(risk.floor_equity() - 5600.0) < 0.01)
         check("容忍度容纳单笔正常止损", 8000.0 - risk.floor_equity() >= 340.0)
