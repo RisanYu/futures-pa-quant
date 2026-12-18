@@ -84,7 +84,18 @@ def main() -> None:
         g_star = (mean / sd) ** 2 / 2
         print(f"    凯利上限几何≈{g_star:.2%}/笔 ×0.324笔/天 ×20天 ≈ 月化{g_star * 0.324 * 20:.1%}（与本金无关，提高只能靠夏普）")
 
-    print("\n[7] 实盘锁：证据未全满限1手；程序化报备guard；独立保本线10%棘轮")
+    print("\n[7] 约束层 EV 贡献（双背景 Shapley，离线 study_gates.py）")
+    gp = STATE_DIR / "study_gates.json"
+    if gp.exists():
+        g = json.loads(gp.read_text(encoding="utf-8"))
+        print(f"    全关{g['base_ev']}元/采样 → 全开{g['full_ev']}元/采样（{g['n']}采样）")
+        for k, v in g["shapley"].items():
+            print(f"    {k:8} {v:+8.2f} 元/采样")
+        print(f"    可加性残差{g['additivity_gap']}；5000可开品种 {','.join(g['affordable_codes'])}")
+    else:
+        print("    未跑 study_gates.py，先运行生成 state/study_gates.json")
+
+    print("\n[8] 实盘锁：证据未全满限1手；程序化报备guard；独立保本线10%棘轮")
     ev = json.loads((STATE_DIR / "profit_evidence.json").read_text(encoding="utf-8"))
     print(f"    判定={ev['判定']} 组合门槛={ev.get('组合门槛')}")
 

@@ -349,6 +349,34 @@ def _training() -> dict:
             "log_tail": lines[-6:], "updated_at": now.strftime("%H:%M:%S")}
 
 
+def _benchmark() -> dict:
+    """红利低波全收益基准（外部研究披露口径），仅供路径形态对照，非业绩承诺。"""
+    path = ROOT / "docs" / "benchmark_h20269.json"
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {"error": "no benchmark data"}
+
+
+def _equity_curve() -> dict:
+    """按日重建模拟盘权益曲线（含摩擦），取每日最后一笔权益快照。"""
+    try:
+        account = json.loads(PAPER_ACCOUNT_PATH.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {"points": []}
+    initial = float(account.get("initial_cash") or 5000)
+    daily: dict = {}
+    eq = initial
+    for f in account.get("fills") or []:
+        eq += (f.get("pnl") or 0) - (f.get("fee") or 0)
+        stored = f.get("equity_after") or 0
+        day = (f.get("time") or "")[:10]
+        if day:
+            daily[day] = stored if stored > 0 else eq
+    points = [{"d": d, "v": round(v, 2)} for d, v in sorted(daily.items())]
+    return {"initial": initial, "points": points}
+
+
 def _strategy(code: str) -> dict:
     from workflow import store
 
@@ -405,6 +433,10 @@ class Handler(BaseHTTPRequestHandler):
             content_type = "application/json; charset=utf-8"
         elif self.path.startswith("/api/trades"):
             body, content_type = json.dumps(_trades(), ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8"
+        elif self.path.startswith("/api/benchmark"):
+            body, content_type = json.dumps(_benchmark(), ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8"
+        elif self.path.startswith("/api/equity_curve"):
+            body, content_type = json.dumps(_equity_curve(), ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8"
         elif self.path.startswith("/api/symbols"):
             body = json.dumps([{"code": v.code, "name": v.name} for v in UNIVERSE], ensure_ascii=False).encode("utf-8")
             content_type = "application/json; charset=utf-8"

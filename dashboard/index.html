@@ -111,6 +111,13 @@
     <div class="glass stat"><div class="k">累计净盈亏</div><div class="v" id="netPnl">—</div></div>
   </section>
 
+  <section class="glass table-card">
+    <h2>基准对照 · 红利低波全收益 H20269 <span class="muted" style="font-weight:400;font-size:12px">（外部研究披露口径：含分红未扣费；我们含摩擦。重叠窗口短，只看路径形态，不作业绩对比）</span></h2>
+    <div class="stats" id="benchStats"></div>
+    <canvas id="benchChart" style="height:220px"></canvas>
+    <div class="empty" id="benchInfo">加载基准…</div>
+  </section>
+
   <section class="glass friction">
     <span class="k">摩擦成本（已从盈亏中扣除）</span>
     <span>手续费 <b id="fee">—</b></span>
@@ -544,8 +551,80 @@
   });
   klineCanvas.addEventListener("mouseleave", () => { $("ktip").style.display = "none"; });
 
+  async function loadBench() {
+    try {
+      const [bm, cur] = await Promise.all([
+        (await fetch("/api/benchmark", { cache: "no-store" })).json(),
+        (await fetch("/api/equity_curve", { cache: "no-store" })).json(),
+      ]);
+      const pts = cur.points || [];
+      const info = $("benchInfo");
+      if (bm.error || pts.length < 2) {
+        info.textContent = bm.error ? "基准数据缺失" : "模拟盘权益点不足2天，暂无法对照";
+        return;
+      }
+      const monthly = (bm.official_monthly_cum || []).map(([d, c]) => [Date.parse(d), 1 + c]);
+      const interp = (t) => {
+        if (t <= monthly[0][0]) return monthly[0][1];
+        for (let i = 1; i < monthly.length; i++) {
+          if (t <= monthly[i][0]) {
+            const [t0, v0] = monthly[i - 1], [t1, v1] = monthly[i];
+            return v0 + (v1 - v0) * (t - t0) / (t1 - t0);
+          }
+        }
+        return monthly[monthly.length - 1][1];
+      };
+      const t0 = Date.parse(pts[0].d), t1 = Date.parse(pts[pts.length - 1].d);
+      const bmFirst = monthly[0][0], bmLast = monthly[monthly.length - 1][0];
+      const overlap = Math.max(0, Math.round((Math.min(t1, bmLast) - Math.max(t0, bmFirst)) / 86400000));
+      const days = Math.max(1, Math.round((t1 - t0) / 86400000));
+      const simBase = pts[0].v, bmBase = interp(t0);
+      const simN = pts.map((p) => p.v / simBase - 1);
+      const bmN = pts.map((p) => interp(Date.parse(p.d)) / bmBase - 1);
+      const covered = overlap > 0;
+      $("benchStats").innerHTML =
+        `<div class="glass stat"><div class="k">基准年化(2020-12→2026-11)</div><div class="v">${(bm.stats.cagr * 100).toFixed(2)}%</div></div>` +
+        `<div class="glass stat"><div class="k">基准最大回撤</div><div class="v">${(bm.stats.max_drawdown * 100).toFixed(2)}%</div></div>` +
+        `<div class="glass stat"><div class="k">重叠窗口</div><div class="v">${overlap} 天</div></div>` +
+        `<div class="glass stat"><div class="k">区间模拟 vs 基准</div><div class="v">${(simN[simN.length - 1] * 100).toFixed(2)}% / ${covered ? (bmN[bmN.length - 1] * 100).toFixed(2) + "%" : "无覆盖"}</div></div>`;
+      const cv = $("benchChart"), cx = cv.getContext("2d");
+      const dpr = window.devicePixelRatio || 1;
+      const w = cv.clientWidth, h = cv.clientHeight;
+      cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr);
+      cx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      cx.clearRect(0, 0, w, h);
+      const all = simN.concat(bmN, [0]);
+      let lo = Math.min.apply(null, all), hi = Math.max.apply(null, all);
+      if (hi - lo < 0.005) { hi += 0.005; lo -= 0.005; }
+      const pad = { l: 6, r: 6, t: 16, b: 18 };
+      const X = (i) => pad.l + (w - pad.l - pad.r) * i / (pts.length - 1);
+      const Y = (v) => pad.t + (h - pad.t - pad.b) * (1 - (v - lo) / (hi - lo));
+      cx.strokeStyle = "rgba(255,255,255,0.18)"; cx.setLineDash([4, 6]);
+      cx.beginPath(); cx.moveTo(pad.l, Y(0)); cx.lineTo(w - pad.r, Y(0)); cx.stroke(); cx.setLineDash([]);
+      const line = (arr, color, dash) => {
+        cx.beginPath(); cx.setLineDash(dash || []);
+        arr.forEach((v, i) => i ? cx.lineTo(X(i), Y(v)) : cx.moveTo(X(i), Y(v)));
+        cx.strokeStyle = color; cx.lineWidth = 2; cx.stroke(); cx.setLineDash([]);
+      };
+      line(bmN, "#8fa3bf", [5, 4]);
+      line(simN, "#ff6b6b");
+      cx.fillStyle = "rgba(232,236,245,0.75)"; cx.font = "11px 'Segoe UI','Microsoft YaHei',sans-serif";
+      cx.textAlign = "left"; cx.fillText("— 模拟盘(含摩擦)", pad.l + 2, pad.t - 4);
+      cx.fillStyle = "#8fa3bf"; cx.fillText("- - 红利低波全收益(未扣费" + (covered ? "" : "·窗口外外推占位") + ")", pad.l + 110, pad.t - 4);
+      cx.textAlign = "right"; cx.fillStyle = "rgba(232,236,245,0.6)";
+      cx.fillText(pts[0].d.slice(5) + " → " + pts[pts.length - 1].d.slice(5), w - pad.r, h - 4);
+      info.textContent = `来源：${bm.source}（${bm.period[0]}→${bm.period[1]}，${bm.caliber}）。` +
+        (covered ? "" : `基准披露止于${bm.period[1]}，模拟窗口在其后，虚线为端点外推占位、不作业绩对比。`) +
+        `${(bm.caveats || [])[0] || ""}`;
+    } catch (e) {
+      $("benchInfo").textContent = "基准加载失败：" + e.message;
+    }
+  }
+
   tick();
   setInterval(tick, 3000);
+  loadBench();
+  setInterval(loadBench, 60000);
 </script>
 </body>
 </html>
