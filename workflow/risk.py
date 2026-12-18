@@ -9,9 +9,6 @@ from .settings import (
     CASH_RESERVE_PCT,
     DAILY_RISK_PCT,
     INITIAL_CASH,
-    LEV_CONF_HIGH,
-    LEV_CONF_MID,
-    LEV_CONF_VERY_HIGH,
     MAX_LOTS,
     MAX_MARGIN_PER_LOT,
     MAX_NOTIONAL_LEVERAGE,
@@ -116,22 +113,16 @@ def open_risk(broker: PaperBroker, prices: dict, exclude: str | None = None) -> 
     return total
 
 
-def choose_leverage(conf, rollout_rec, requested, equity: float, margin_room: float,
+def choose_leverage(source, rollout_rec, requested, equity: float, margin_room: float,
                     price: float, multiplier: float, margin_rate: float, bonus: int = 0) -> float:
-    """杠杆自选：置信度定档、本金薄/现金紧/rollout放弃压到无杠杆；记分卡 bonus 奖惩调档（+1 升档，-1 强制无杠杆）。"""
+    """杠杆确定性梯子（2026-12-18 与LLM置信度解耦）：默认无杠杆；
+    仅当 信号源有离线证据(tail/reentry) + 记分卡奖励 + 本金≥无杠杆线 + 现金余量够 才到2倍；
+    记分卡惩罚/rollout放弃/经理请求 只可往下调。LLM置信度不再参与。"""
     cap = leverage_cap()
-    c = conf or 0
-    if equity < NO_LEV_BELOW_EQUITY and c < LEV_CONF_VERY_HIGH:
-        cap = min(cap, 1.0 if bonus <= 0 else 2.0)  # 被奖励的品种可在小本金下适度到2倍
-    if c >= LEV_CONF_HIGH:
-        tier = cap
-    elif c >= LEV_CONF_MID:
+    tier = 1.0
+    if source in ("tail", "reentry") and bonus > 0 and equity >= NO_LEV_BELOW_EQUITY:
         tier = min(cap, 2.0)
-    else:
-        tier = 1.0
-    if bonus > 0:
-        tier = cap
-    elif bonus < 0:
+    if bonus < 0:
         tier = 1.0
     if rollout_rec == "放弃":
         tier = min(tier, 1.0)

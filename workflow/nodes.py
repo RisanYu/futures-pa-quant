@@ -42,7 +42,6 @@ from .settings import (
     INTRADAY_BARS,
     INTRADAY_PA_SYMBOLS,
     INTRADAY_PERIOD,
-    LEV_CONF_VERY_HIGH,
     MAX_LOTS,
     NO_LEV_BELOW_EQUITY,
     MAX_NOTIONAL_LEVERAGE,
@@ -662,7 +661,7 @@ def portfolio(state: WorkflowState) -> dict:
             "名义市值上限": round(broker.equity(prices) * leverage_cap(), 2),
             "记分卡": _scorecard_summary(),
             "无杠杆线": NO_LEV_BELOW_EQUITY,
-            "杠杆说明": f"本金低于 {NO_LEV_BELOW_EQUITY:.0f} 元默认无杠杆；把握≥{LEV_CONF_VERY_HIGH} 才可加杠杆",
+            "杠杆说明": f"本金低于 {NO_LEV_BELOW_EQUITY:.0f} 元一律无杠杆；≥该线且信号源有离线证据+记分卡奖励+现金余量够才到2倍；LLM置信度不参与",
             "当前名义市值": round(notional_value(broker, prices), 2),
         },
         "当前持仓": positions,
@@ -869,7 +868,7 @@ def _execute_locked(state: WorkflowState) -> dict:
         for c in state.get(grp) or []:
             code = CODES.get(c["品种"])
             if code:
-                lev_ctx[code] = (c.get("分析师交易信心"), (c.get("路径规划") or {}).get("建议"))
+                lev_ctx[code] = (c.get("信号源"), (c.get("路径规划") or {}).get("建议"))
 
     for code, name in NAMES.items():
         if halt:
@@ -930,10 +929,10 @@ def _execute_locked(state: WorkflowState) -> dict:
                 from .risk import choose_leverage
                 from . import scorecard
 
-                conf, rec = lev_ctx.get(code, (None, None))
+                src, rec = lev_ctx.get(code, (None, None))
                 inst = BY_CODE[code]
                 margin_room = broker.cash - CASH_RESERVE_PCT * equity
-                lev_used = choose_leverage(conf, rec, item.get("leverage"), equity, margin_room,
+                lev_used = choose_leverage(src, rec, item.get("leverage"), equity, margin_room,
                                            price, inst.multiplier, inst.margin_rate,
                                            bonus=scorecard.leverage_bonus(code))
                 limits = position_limits(broker, code, price, stop, equity, prices, leverage=lev_used)
