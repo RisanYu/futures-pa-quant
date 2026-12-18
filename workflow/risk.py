@@ -21,7 +21,7 @@ from .settings import (
     PAPER_ACCOUNT_PATH,
     PER_TRADE_LOSS_CAP_PCT,
     PHASE_B_EQUITY,
-    PHASE_B_FLOOR_PCT,
+    SIM_FLOOR_PCT,
     PHASE_B_LEVERAGE,
     PHASE_B_RISK_PCT,
     PRINCIPAL,
@@ -59,7 +59,7 @@ def floor_equity() -> float:
     st = _principal_state()
     principal = float(st.get("principal", PRINCIPAL))
     ratchet = float(st.get("floor_ratchet", PRINCIPAL_FLOOR))
-    return max(PRINCIPAL_FLOOR, ratchet, principal * (1 - PHASE_B_FLOOR_PCT))
+    return max(PRINCIPAL_FLOOR, ratchet, principal * (1 - SIM_FLOOR_PCT))
 
 
 def daily_principal() -> float:
@@ -82,7 +82,7 @@ def roll_principal(date: str, equity: float) -> dict:
     if stored.get("date") != date:
         previous = float(stored.get("principal", PRINCIPAL))
         high_water = max(float(stored.get("high_water", previous)), equity)
-        prop = round(equity, 2) * (1 - PHASE_B_FLOOR_PCT)
+        prop = round(equity, 2) * (1 - SIM_FLOOR_PCT)
         stored = {
             "date": date,
             "principal": round(equity, 2),

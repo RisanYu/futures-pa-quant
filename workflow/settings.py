@@ -52,7 +52,7 @@ CASH_RESERVE_PCT = 0.20
 PHASE_B_EQUITY = 20000.0
 PHASE_B_LEVERAGE = 2.0
 PHASE_B_RISK_PCT = 0.02
-PHASE_B_FLOOR_PCT = 0.02                         # 保本线容忍比例：保本线=滚存本金×(1-该比例)，起步即生效
+SIM_FLOOR_PCT = 0.30                             # 模拟保本线容忍比例：保本线=滚存本金×(1-该比例)，只升不降（人工批准2026-12-18：30%；2%会被单笔正常止损触线停摆）
 # 杠杆由"把握+现金"自选：本金低于该线默认无杠杆（除非极高把握）
 NO_LEV_BELOW_EQUITY = 10000.0
 LEV_CONF_VERY_HIGH = 85   # 本金薄时唯一可加杠杆的置信门槛
