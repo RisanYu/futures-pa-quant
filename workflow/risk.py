@@ -55,11 +55,11 @@ def risk_pct() -> float:
 
 
 def floor_equity() -> float:
-    """绝对底线：阶段 A 固定 4900；阶段 B 随本金高水位上移，但永不低于 4900。"""
-    if phase() == "B":
-        high_water = float(_principal_state().get("high_water", PRINCIPAL))
-        return max(PRINCIPAL_FLOOR, high_water * (1 - PHASE_B_FLOOR_PCT))
-    return PRINCIPAL_FLOOR
+    """保本线随滚存本金成正比上移（本金=上日收盘权益，利润滚入），只升不降，永不低于 PRINCIPAL_FLOOR。"""
+    st = _principal_state()
+    principal = float(st.get("principal", PRINCIPAL))
+    ratchet = float(st.get("floor_ratchet", PRINCIPAL_FLOOR))
+    return max(PRINCIPAL_FLOOR, ratchet, principal * (1 - PHASE_B_FLOOR_PCT))
 
 
 def daily_principal() -> float:
@@ -82,11 +82,13 @@ def roll_principal(date: str, equity: float) -> dict:
     if stored.get("date") != date:
         previous = float(stored.get("principal", PRINCIPAL))
         high_water = max(float(stored.get("high_water", previous)), equity)
+        prop = round(equity, 2) * (1 - PHASE_B_FLOOR_PCT)
         stored = {
             "date": date,
             "principal": round(equity, 2),
             "previous": previous,
             "high_water": round(high_water, 2),
+            "floor_ratchet": round(max(float(stored.get("floor_ratchet", PRINCIPAL_FLOOR)), prop), 2),
             "phase": "B" if high_water >= PHASE_B_EQUITY else stored.get("phase", "A"),
         }
         PRINCIPAL_PATH.write_text(json.dumps(stored, ensure_ascii=False, indent=2), encoding="utf-8")

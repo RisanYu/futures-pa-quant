@@ -15,6 +15,7 @@ from .risk import BY_CODE, enforce_caps, make_broker, position_limits
 from .settings import (
     LIVE_ACCOUNT_PATH,
     LIVE_FLOOR,
+    LIVE_FLOOR_PCT,
     LIVE_HALT_PATH,
     LIVE_INITIAL_CASH,
     LIVE_MAX_LOTS_POST_PROOF,
@@ -76,6 +77,37 @@ def live_broker():
     return make_broker(LIVE_ACCOUNT_PATH, LIVE_INITIAL_CASH, live_max_lots())
 
 
+LIVE_PRINCIPAL_PATH = STATE_DIR / "live_principal.json"
+
+
+def _live_principal_state() -> dict:
+    try:
+        return json.loads(LIVE_PRINCIPAL_PATH.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+
+def live_floor() -> float:
+    """实盘保本线：随滚存本金成正比上移，只升不降，永不低于 LIVE_FLOOR。"""
+    st = _live_principal_state()
+    principal = float(st.get("principal", LIVE_INITIAL_CASH))
+    ratchet = float(st.get("floor_ratchet", LIVE_FLOOR))
+    return max(LIVE_FLOOR, ratchet, principal * (1 - LIVE_FLOOR_PCT))
+
+
+def roll_live_principal(date: str, equity: float) -> dict:
+    stored = _live_principal_state()
+    if stored.get("date") != date:
+        prop = round(equity, 2) * (1 - LIVE_FLOOR_PCT)
+        stored = {
+            "date": date,
+            "principal": round(equity, 2),
+            "floor_ratchet": round(max(float(stored.get("floor_ratchet", LIVE_FLOOR)), prop), 2),
+        }
+        LIVE_PRINCIPAL_PATH.write_text(json.dumps(stored, ensure_ascii=False, indent=2), encoding="utf-8")
+    return stored
+
+
 def get_backend():
     from .guardian import _get_live
 
@@ -125,7 +157,7 @@ def mirror_live(state: dict, sim_orders: list) -> dict:
                 continue
             stop, tp = o.get("止损价"), o.get("止盈价")
             limits = position_limits(lb, code, price, stop or price * 0.98, lb.equity(prices), prices,
-                                     floor=LIVE_FLOOR, principal=LIVE_INITIAL_CASH,
+                                     floor=live_floor(), principal=LIVE_INITIAL_CASH,
                                      cap_pct=LIVE_PER_TRADE_RISK_CAP_PCT)
             target = max(-limits["max_lots"], min(limits["max_lots"], target))
             if target == cur:
@@ -146,7 +178,7 @@ def mirror_live(state: dict, sim_orders: list) -> dict:
                     "fee": 0.0, "reason": f"live:{o.get('原因') or ''}", "equity_after": lb.equity(prices),
                 }], source="live")
             out.append({"code": code, "target": target, "status": res.status, "error": res.error})
-        events = enforce_caps(lb, prices, floor=LIVE_FLOOR, leverage=2.0)
+        events = enforce_caps(lb, prices, floor=live_floor(), leverage=2.0)
         if events:
             set_live_halt("实盘触独立保本线，一键停实盘（模拟盘不受影响）")
             for pos in list(lb.positions):
@@ -166,6 +198,7 @@ def live_risk_tick() -> list:
         lb = live_broker()
         codes = [p.symbol for p in lb.positions]
         prices = md.live_prices(codes) if codes else {}
+        roll_live_principal(datetime.now().strftime("%Y-%m-%d"), lb.equity(prices))
         for pos in list(lb.positions):
             price = prices.get(pos.symbol)
             if price is None:
@@ -179,8 +212,8 @@ def live_risk_tick() -> list:
             if reason:
                 res = _send_close(backend, lb, pos.symbol, price, reason)
                 events.append({"品种": NAMES[pos.symbol], "原因": reason, "成交": [] if res is None else [res.status]})
-        events += enforce_caps(lb, prices, floor=LIVE_FLOOR, leverage=2.0)
-        if lb.equity(prices) <= LIVE_FLOOR or any(e.get("原因") == "保本线清仓" for e in events):
+        events += enforce_caps(lb, prices, floor=live_floor(), leverage=2.0)
+        if lb.equity(prices) <= live_floor() or any(e.get("原因") == "保本线清仓" for e in events):
             set_live_halt("实盘触独立保本线，一键停实盘（模拟盘不受影响）")
         backend.sync_to_local(lb)
     return events

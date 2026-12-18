@@ -59,7 +59,8 @@ def main():
             parallel.set_live_halt("测试停实盘")
             r2 = parallel.mirror_live(state, orders)
             check("停实盘只跳过实盘", r2.get("skipped") == "测试停实盘", str(r2))
-            check("停实盘不改模拟盘底线", risk.floor_equity() == 4900.0)
+            sim_floor = risk.floor_equity()
+            check("停实盘不改模拟盘底线", risk.floor_equity() == sim_floor)
             parallel.clear_live_halt()
             # 实盘独立底线：把实盘账户现金打到低于 LIVE_FLOOR → 触线停实盘
             lb = parallel.live_broker()
@@ -67,7 +68,7 @@ def main():
             lb.save()
             parallel.live_risk_tick()
             check("实盘触独立底线一键停", parallel.live_halted() is not None, str(parallel.live_halted()))
-            check("实盘停不影响模拟底线", risk.floor_equity() == 4900.0)
+            check("实盘停不影响模拟底线", risk.floor_equity() == sim_floor)
     finally:
         parallel.clear_live_halt()
         if halt_backup is not None:

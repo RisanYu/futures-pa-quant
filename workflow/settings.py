@@ -23,7 +23,8 @@ PAPER_ACCOUNT_PATH = STATE_DIR / "paper_account.json"
 LIVE_ACCOUNT_PATH = STATE_DIR / "live_account.json"
 LIVE_PENDING_PATH = STATE_DIR / "live_pending.json"
 LIVE_INITIAL_CASH = 5000.0
-LIVE_FLOOR = 4500.0                              # 实盘独立保本线（10%容忍），与模拟4900隔离
+LIVE_FLOOR = 4500.0                              # 实盘独立保本线下限（10%容忍），与模拟隔离；随滚存本金成正比上移
+LIVE_FLOOR_PCT = 0.10                            # 实盘保本线 = 滚存本金 × (1-该比例)，只升不降（人工批准2026-12-18）
 LIVE_MAX_LOTS_PRE_PROOF = 1                    # 证据门槛未全满前实盘最多1手
 LIVE_MAX_LOTS_POST_PROOF = 2                   # 门槛全满后放大上限（加仓门槛=90天/200笔/消融）
 LIVE_HALT_PATH = STATE_DIR / "live_halt.json"  # 一键停实盘，不影响模拟盘
@@ -36,7 +37,7 @@ TIMEFRAME = "D1"
 INITIAL_CASH = 5000.0
 # 起始本金；每交易日开盘时滚动为上一交易日收盘权益（利润复利）
 PRINCIPAL = 5000.0
-# 绝对底线：固定值，不随亏损下移，也不随盈利上移
+# 绝对底线：下限固定不随亏损下移；随滚存本金成正比上移（人工批准2026-12-18），只升不降
 PRINCIPAL_FLOOR = 4900.0
 # 当日风险预算 = 当日本金 × 该比例，且不得超过权益高出底线的部分
 DAILY_RISK_PCT = 0.12
@@ -51,7 +52,7 @@ CASH_RESERVE_PCT = 0.20
 PHASE_B_EQUITY = 20000.0
 PHASE_B_LEVERAGE = 2.0
 PHASE_B_RISK_PCT = 0.02
-PHASE_B_FLOOR_PCT = 0.02
+PHASE_B_FLOOR_PCT = 0.02                         # 保本线容忍比例：保本线=滚存本金×(1-该比例)，起步即生效
 # 杠杆由"把握+现金"自选：本金低于该线默认无杠杆（除非极高把握）
 NO_LEV_BELOW_EQUITY = 10000.0
 LEV_CONF_VERY_HIGH = 85   # 本金薄时唯一可加杠杆的置信门槛
