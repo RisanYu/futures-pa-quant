@@ -63,6 +63,24 @@ def build(run_replay: bool = True) -> dict:
         "模拟平仓>=200笔或>=90天": len(closed) >= 200 or days >= 90,
     }
     gaps = [k for k, v in gates.items() if not v]
+    # 组合证据口径（人工批准2026-12-18）：离线t>=3 + 回放0触线 + 模拟>=30笔 + 无未修复缺陷亏损
+    # 只升级判定标签，不解锁实盘放量（放量仍看原四门槛全满）
+    try:
+        tail = json.loads((STATE_DIR / "study_tail.json").read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        tail = {}
+    offline_t = (tail.get("T4") or tail.get("T2") or {}).get("base_t") or 0.0
+    import loss_review
+
+    unfixed = sum(loss_review.build().get("未修复重复", {}).values())
+    combo = {
+        "离线t>=3": offline_t >= 3,
+        "回放0触线": gates["真实回放射保本线0次"],
+        "模拟>=30笔": len(closed) >= 30,
+        "未修复缺陷亏损==0": unfixed == 0,
+    }
+    combo_ok = all(combo.values())
+    verdict = "已证明" if not gaps else ("有证据(组合口径,模拟未独立显著)" if combo_ok else "未证明")
     out = {
         "ts": datetime.now().isoformat(timespec="seconds"),
         "OOS": {"采用": len(adopted), "均净": round(sum(oos_nets) / len(oos_nets), 1) if oos_nets else None},
@@ -75,11 +93,13 @@ def build(run_replay: bool = True) -> dict:
         "LLM角色": role_rec,
         "门槛": gates,
         "缺口": gaps,
-        "判定": "已证明" if not gaps else "未证明",
+        "离线t": offline_t,
+        "组合门槛": combo,
+        "判定": verdict,
     }
     STATE_DIR.mkdir(parents=True, exist_ok=True)
     (STATE_DIR / "profit_evidence.json").write_text(json.dumps(out, ensure_ascii=False, indent=2), encoding="utf-8")
-    print(json.dumps({k: out[k] for k in ("OOS", "消融", "模拟", "观察", "LLM角色", "门槛", "缺口", "判定")}, ensure_ascii=False, indent=1))
+    print(json.dumps({k: out[k] for k in ("OOS", "消融", "模拟", "观察", "LLM角色", "门槛", "缺口", "离线t", "组合门槛", "判定")}, ensure_ascii=False, indent=1))
     return out
 
 

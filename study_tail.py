@@ -30,6 +30,8 @@ def main():
     rng = np.random.default_rng(args.seed)
     res = {k: [] for k in ("T1", "T2", "T3", "T4")}
     days = set()
+    sig_days_all = set()
+    sig_days_vol = set()
     for code in BY_CODE:
         df = store.load_candles(code, "D1")
         if df is None or len(df) < 200:
@@ -50,6 +52,10 @@ def main():
                 continue
             sign = 1 if up else -1
             vol_ok = 0.002 <= a / ref <= 0.012
+            day = datetime.fromtimestamp(ts[t]).strftime("%Y-%m-%d")
+            sig_days_all.add(day)
+            if vol_ok:
+                sig_days_vol.add(day)
             stop = ref - sign * min(1.5 * a, 0.02 * ref)
             bars = [(float(df["open"].iloc[i]), float(h[i]), float(l[i]), float(c[i])) for i in range(t + 1, t + 1 + HORIZON)]
             base = replay(bars, sign, ref, stop, None, inst.multiplier, cost, False, inst.price_tick, time_bars=0)
@@ -67,12 +73,14 @@ def main():
             continue
         b = np.array([x[0] for x in v]); m = np.array([x[1] for x in v]); r = np.array([x[2] for x in v])
         e = m.mean() / r.mean() if r.mean() else 0
-        spd = len(v) / nd
+        spd = (len(sig_days_vol) if k in ("T2", "T4") else len(sig_days_all)) / nd
         daily = min(spd, BUDGET / r.mean()) * m.mean() if r.mean() else 0
         print(f"{k:<4}{len(v):>6}{b.mean():>9.1f}{m.mean():>9.1f}{np.median(m):>10.1f}{(m > 0).mean() * 100:>7.1f}{e:>7.2f}{(m - b).mean():>8.1f}{daily:>9.1f}")
         out[k] = {"n": len(v), "base_mean": round(float(b.mean()), 1), "mgmt_mean": round(float(m.mean()), 1),
                   "mgmt_median": round(float(np.median(m)), 1), "win": round(float((m > 0).mean() * 100), 1),
-                  "e": round(float(e), 3), "gain": round(float((m - b).mean()), 1), "daily_ev": round(float(daily), 1)}
+                  "e": round(float(e), 3), "gain": round(float((m - b).mean()), 1), "daily_ev": round(float(daily), 1),
+                  "base_sd": round(float(b.std(ddof=1)), 1),
+                  "base_t": round(float(b.mean() / (b.std(ddof=1) / np.sqrt(len(b)))), 2) if b.std(ddof=1) > 0 else 0.0}
     (STATE_DIR / "study_tail.json").write_text(json.dumps(out, ensure_ascii=False, indent=1), encoding="utf-8")
 
 
