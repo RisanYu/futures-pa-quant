@@ -1,0 +1,36 @@
+"""周末回放模拟：replay 返回逐笔盈亏且与平仓数一致；run_batch 汇总口径正确、不写真实状态。"""
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+import drawdown_replay
+import run_weekend_sim as ws
+from workflow import store
+
+FAILS = []
+
+
+def check(name, cond, detail=""):
+    print(f"[{'OK' if cond else 'FAIL'}] {name} {detail}")
+    if not cond:
+        FAILS.append(name)
+
+
+def main():
+    df = store.load_candles("cs", "D1")
+    r = drawdown_replay.replay("cs", "auto", len(df) - 200, len(df) - 140)
+    check("replay含逐笔盈亏", isinstance(r.get("trade_pnls"), list))
+    check("逐笔数=平仓数", len(r["trade_pnls"]) == r["closes"], f"{len(r['trade_pnls'])}/{r['closes']}")
+    rec = ws.run_batch(4, 20261219)
+    check("批次含段数/笔数/均值/胜率/触线", all(k in rec for k in ("segments", "closes", "mean", "win", "net", "max_dd_pct", "floor_breaches")))
+    check("批次段数=4", rec["segments"] == 4, rec["segments"])
+    check("批次不写journal", not (ws.STATE_DIR / "weekend_sim.jsonl").exists() or rec["ts"] not in (ws.STATE_DIR / "weekend_sim.jsonl").read_text(encoding="utf-8"))
+    print(f"=== weekend_sim {len(FAILS)} 失败 ===")
+    sys.exit(1 if FAILS else 0)
+
+
+if __name__ == "__main__":
+    main()

@@ -127,12 +127,17 @@ def main() -> None:
             start_logged(["-u", "-X", "utf8", "weekly_report.py"], STATE / "weekly_report.log")
             started.append("周度资金曲线报告")
 
-    # 收盘后先做夜间 AI 练习（限量场景），练习结束会自动接续挖掘
-    if is_trading_day(now.date()) and now.time() >= clock(15, 35):
+    # 收盘后先做夜间 AI 练习（限量场景），练习结束会自动接续挖掘；周末也练（离线场景不依赖行情）
+    if (is_trading_day(now.date()) and now.time() >= clock(15, 35)) or not is_trading_day(now.date()):
         marker = STATE / f"practice_{now:%Y%m%d}.done"
         if not marker.exists() and not running("nightly_practice.py"):
             start_logged(["-u", "-X", "utf8", "nightly_practice.py"], STATE / "nightly_practice.log")
             started.append("夜间AI练习")
+
+    # 周末模拟盘：休市无新行情，用同一引擎回放历史窗口攒离线证据（人工批准2026-12-19）
+    if not is_trading_day(now.date()) and not running("run_weekend_sim.py"):
+        start_logged(["-u", "-X", "utf8", "run_weekend_sim.py"], STATE / "weekend_sim.log")
+        started.append("周末回放模拟")
 
     # CPU 闲置就挖因子：交易日 8:00-15:30 之外、非交易日全天；练习在跑时让路
     busy = is_trading_day(now.date()) and (clock(8, 0) <= now.time() <= clock(15, 30) or clock(21, 0) <= now.time() <= clock(23, 0))

@@ -50,18 +50,35 @@ def replay(code: str, direction: str, start: int, end: int, tol: float | None = 
     cur_day = None
     prev_close = entry0
     last_lots = 0
+    trade_pnls: list[float] = []
     for i, r in enumerate(seg.itertuples()):
         day = str(r.time)[:10] if isinstance(r.time, str) else __import__("datetime").datetime.fromtimestamp(int(r.time)).strftime("%Y-%m-%d")
         if cur_day is not None and day != cur_day:
             principal = b.equity({code: prev_close})
             floor_ratchet = max(floor_ratchet, principal * (1 - (SIM_FLOOR_PCT if tol is None else tol)))
-            if intraday_only and b.position(code) is not None:
-                b.order(code, 0, prev_close, reason="隔夜缺口保护平隔夜")
-                closes += 1
-                opened_bar = None
         cur_day = day
-        px = float(r.close)
-        if b.position(code) is None:
+        o, hi, lo, px = float(r.open), float(r.high), float(r.low), float(r.close)
+        if intraday_only:
+            # 日内代理：前一日收盘信号→当日开盘进→当日收盘平（含日内止损），不留隔夜
+            sig = ablation.baseline_tail(code, df.iloc[: start + i])
+            if sig.get("direction"):
+                sign = 1 if sig["direction"] == "long" else -1
+                stop = sig.get("stop")
+                limits = position_limits(b, code, o, stop, b.equity({code: o}), {code: o},
+                                         floor=floor_ratchet, principal=principal)
+                if limits["max_lots"] >= 1:
+                    b.order(code, sign * limits["max_lots"], o, stop, None, "回放日内开")
+                    last_lots = limits["max_lots"]
+                    fills = b.on_bar(code, o, hi, lo, px, str(r.time))
+                    if fills:
+                        if stop_bar is None:
+                            stop_bar = i
+                        trade_pnls += [f.get("pnl", 0) - f.get("fee", 0) for f in fills]
+                    else:
+                        r0 = b.order(code, 0, px, reason="回放日内平")
+                        trade_pnls += [f.get("pnl", 0) - f.get("fee", 0) for f in r0.get("fills", [])]
+                    closes += 1
+        elif b.position(code) is None:
             sig = ablation.baseline_tail(code, df.iloc[: start + i + 1])
             if sig.get("direction"):
                 sign = 1 if sig["direction"] == "long" else -1
@@ -73,14 +90,16 @@ def replay(code: str, direction: str, start: int, end: int, tol: float | None = 
                     opened_bar = i
                     last_lots = limits["max_lots"]
         else:
-            fills = b.on_bar(code, float(r.open), float(r.high), float(r.low), px, str(r.time))
+            fills = b.on_bar(code, o, hi, lo, px, str(r.time))
             if fills:
                 if stop_bar is None:
                     stop_bar = i
+                trade_pnls += [f.get("pnl", 0) - f.get("fee", 0) for f in fills]
                 closes += 1
                 opened_bar = None
             elif opened_bar is not None and i - opened_bar >= 40:
-                b.order(code, 0, px, reason="回放40天时间止损")
+                r0 = b.order(code, 0, px, reason="回放40天时间止损")
+                trade_pnls += [f.get("pnl", 0) - f.get("fee", 0) for f in r0.get("fills", [])]
                 closes += 1
                 opened_bar = None
         prev_close = px
@@ -91,12 +110,14 @@ def replay(code: str, direction: str, start: int, end: int, tol: float | None = 
             breached = True
             break
     if b.position(code) is not None:
-        b.order(code, 0, prev_close, reason="回放结束平")
+        r0 = b.order(code, 0, prev_close, reason="回放结束平")
+        trade_pnls += [f.get("pnl", 0) - f.get("fee", 0) for f in r0.get("fills", [])]
         closes += 1
     return {
         "code": code, "direction": direction,
         "bars": len(seg), "max_dd_pct": round(max_dd * 100, 2),
         "floor_breached": breached, "stop_bar": stop_bar, "closes": closes,
+        "trade_pnls": [round(p, 1) for p in trade_pnls],
         "end_equity": round(b.equity({code: prev_close}), 1),
         "lots": last_lots,
     }
