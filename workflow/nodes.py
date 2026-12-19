@@ -683,10 +683,7 @@ def portfolio(state: WorkflowState) -> dict:
             }
         }
 
-    # 省token：无候选且无持仓时不调经理LLM（本地风控仍在guardian常驻）
-    if not groups["做多候选"] and not groups["做空候选"] and not broker.positions:
-        return {"plan": {"targets": [], "pending": [], "summary": "无候选无持仓，跳过经理LLM（省token）",
-                         "usage": {"input_tokens": 0, "output_tokens": 0, "total_tokens": 0}}}
+    # token不省(人工批准2026-12-19)：无候选无持仓也跑经理LLM，保持每轮有人复核
     if state.get("open_fast"):
         plan = _rule_manager(state, broker, prices, groups)["plan"]
         plan["summary"] = "开盘快速通道（规则经理，跳过LLM）：" + plan["summary"]
@@ -922,27 +919,17 @@ def _execute_locked(state: WorkflowState) -> dict:
                     continue
                 target, stop, target_price = 0, None, None
         if target != 0:
-            reason = _rejection_reason(broker, code, price, stop, equity, loss_limited)
-            if reason is None and floor_hit:
-                reason = "已触及保本线，停止开新仓"
-            if reason is None:
-                from .risk import choose_leverage
-                from . import scorecard
+            from . import scorecard
+            from .execution import resolve_target
 
-                src, rec = lev_ctx.get(code, (None, None))
-                inst = BY_CODE[code]
-                margin_room = broker.cash - CASH_RESERVE_PCT * equity
-                lev_used = choose_leverage(src, rec, item.get("leverage"), equity, margin_room,
-                                           price, inst.multiplier, inst.margin_rate,
-                                           bonus=scorecard.leverage_bonus(code))
-                limits = position_limits(broker, code, price, stop, equity, prices, leverage=lev_used)
-                if abs(target) > limits["max_lots"]:
-                    if limits["max_lots"] == 0:
-                        reason = limits["reason"] or "风控可开手数为 0"
-                    else:
-                        target = limits["max_lots"] * (1 if target > 0 else -1)
-                if lev_used and lev_used <= 1.0:
-                    note = (note + "｜无杠杆") if note else "无杠杆"
+            src, rec = lev_ctx.get(code, (None, None))
+            res = resolve_target(broker, code, target, price, stop, target_price, equity, prices,
+                                 source=src, rec=rec, requested=item.get("leverage"),
+                                 bonus=scorecard.leverage_bonus(code),
+                                 loss_limited=loss_limited, floor_hit=floor_hit)
+            target, stop, target_price, lev_used, reason = res["target"], res["stop"], res["tp"], res["lev"], res["reason"]
+            if lev_used and lev_used <= 1.0 and reason is None:
+                note = (note + "｜无杠杆") if note else "无杠杆"
             if reason:
                 orders.append({"品种": name, "动作": "拒绝", "目标手数": target, "原因": reason})
                 if current == 0:

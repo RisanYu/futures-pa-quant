@@ -271,14 +271,55 @@ class PaperBroker:
         self.save()
         return fills
 
+    def _first_touch_kind(self, symbol: str, date: str, sign: int, stop, tp) -> str | None:
+        """同根K线同时触止损/止盈时，用1m内顺序判谁先到（借鉴Self-Evolving_Trader的tick判先后）。
+        1m缺失或单根1m同时触两者→保守算止损先。"""
+        try:
+            ts = float(date)
+            day_start = datetime.fromtimestamp(ts).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+        except (TypeError, ValueError):
+            try:
+                day_start = datetime.strptime(date[:10], "%Y-%m-%d").timestamp()
+            except (TypeError, ValueError):
+                return None
+        from . import store
+
+        df = store.load_candles(symbol, "1")
+        if df is None or df.empty:
+            return None
+        seg = df[(df["time"] >= day_start) & (df["time"] < day_start + 86400)]
+        for r in seg.itertuples():
+            hit_sl = stop is not None and ((r.low <= stop) if sign > 0 else (r.high >= stop))
+            hit_tp = tp is not None and ((r.high >= tp) if sign > 0 else (r.low <= tp))
+            if hit_sl and hit_tp:
+                return "stop_loss"
+            if hit_sl:
+                return "stop_loss"
+            if hit_tp:
+                return "take_profit"
+        return None
+
     def on_bar(self, symbol: str, open: float, high: float, low: float, close: float, date: str = "") -> list[dict]:
-        """用一根已走完的 K 线检查止损/止盈是否触发。"""
+        """用一根已走完的 K 线检查止损/止盈是否触发；同根双触用1m顺序解析。"""
         pos = self._positions.get(symbol)
         if pos is None or (pos.stop_loss is None and pos.take_profit is None):
             return []
         sign = 1 if pos.direction == "long" else -1
         inst = self.instruments[symbol]
-        for level, kind in ((pos.stop_loss, "stop_loss"), (pos.take_profit, "take_profit")):
+        hit_sl = pos.stop_loss is not None and ((low <= pos.stop_loss) if sign > 0 else (high >= pos.stop_loss))
+        hit_tp = pos.take_profit is not None and ((high >= pos.take_profit) if sign > 0 else (low <= pos.take_profit))
+        if hit_sl and hit_tp:
+            first = self._first_touch_kind(symbol, date, sign, pos.stop_loss, pos.take_profit) or "stop_loss"
+            levels = [(pos.stop_loss, "stop_loss"), (pos.take_profit, "take_profit")]
+            if first == "take_profit":
+                levels.reverse()
+        elif hit_sl:
+            levels = [(pos.stop_loss, "stop_loss")]
+        elif hit_tp:
+            levels = [(pos.take_profit, "take_profit")]
+        else:
+            return []
+        for level, kind in levels:
             if level is None:
                 continue
             hit = (low <= level) if sign > 0 else (high >= level)

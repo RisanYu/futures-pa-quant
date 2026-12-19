@@ -115,22 +115,8 @@ def _had_action() -> bool:
 
 
 def governor(streak: int, snap: dict) -> tuple[str, int, float]:
-    """节流阀：空仓+无波动+连续无动作→跳过LLM；连续无动作→拉长间隔+减品种。日预算已取消(2026-12-16人工)。"""
-    from workflow.risk import make_broker
-    from workflow.settings import UNIVERSE
-
-    broker = make_broker()
-    try:
-        pending = json.loads((STATE_DIR / "pending_orders.json").read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        pending = []
-    live = md_live_prices([v.code for v in UNIVERSE])
-    move = max((abs(p / snap[c] - 1) for c, p in live.items() if snap.get(c)), default=1.0)
-    if not broker.positions and not pending and move < 0.004 and streak >= 2:
-        return "skip", 0, SESSION_INTERVAL_MIN
-    pa_max = 4 if streak < 3 else 2 if streak < 6 else 1
-    interval = SESSION_INTERVAL_MIN * (1 if streak < 3 else 2 if streak < 6 else 3)
-    return "run", pa_max, interval
+    """节流已取消(人工批准2026-12-19 token不省)：每轮都跑、固定间隔与品种数。保留签名兼容。"""
+    return "run", 4, SESSION_INTERVAL_MIN
 
 
 def main() -> None:

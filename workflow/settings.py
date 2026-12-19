@@ -117,7 +117,7 @@ ALPHA_BATCH_SIZE = 64
 ALPHA_TRAIN_SYMBOLS = ("m", "ma", "ta")
 DEEPSEEK_MODEL = "deepseek-flash"
 # 本地小模型混合推理：llama.cpp server（OpenAI 兼容），配置内用途走本地，其余走 DeepSeek
-LOCAL_LLM_ENABLED = os.environ.get("QUANT_LOCAL_LLM", "1") != "0"
+LOCAL_LLM_ENABLED = os.environ.get("QUANT_LOCAL_LLM", "0") != "0"   # 本地4B退役(人工批准2026-12-19)：全走DeepSeek，token不省
 LOCAL_LLM_PORT = int(os.environ.get("QUANT_LOCAL_LLM_PORT", "8080"))
 LOCAL_LLM_PURPOSES = os.environ.get("QUANT_LOCAL_LLM_PURPOSES", "screen")
 LOCAL_LLM_MODEL = os.environ.get("QUANT_LOCAL_LLM_MODEL", "qwen3-4b-local")

@@ -80,6 +80,14 @@ def evaluate(row: dict, cache: dict | None = None) -> dict:
     if sign:
         out["mfe"] = round(max(sign * (h - ref) for _, h, _, _ in bars) * inst.multiplier, 1)
         out["mae"] = round(min(sign * (l - ref) for _, _, l, _ in bars) * inst.multiplier, 1)
+        # 三重障碍标签补全（借鉴 Self-Evolving_Trader labels.py）：mfe_bar / 持有到时间障碍的R
+        risk_px = abs(ref - float(row["pa_stop"])) if row.get("pa_stop") else ref * 0.02
+        if risk_px > 0:
+            ups = [sign * (h - ref) for _, h, _, _ in bars]
+            out["mfe_bar"] = int(max(range(len(ups)), key=lambda i: ups[i])) + 1
+            out["mfe_R"] = round(max(ups) / risk_px, 3)
+            out["mae_R"] = round(min(sign * (l - ref) for _, _, l, _ in bars) / risk_px, 3)
+            out["hold_to_time_R"] = round(sign * (bars[-1][3] - ref) / risk_px, 3)
     up = max(h / ref - 1 for _, h, _, _ in bars) * 100
     dn = min(l / ref - 1 for _, _, l, _ in bars) * 100
     out["max_up_pct"] = round(up, 2)

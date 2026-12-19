@@ -21,7 +21,11 @@ _local_cache = {"ts": 0.0, "ok": False}
 
 
 def local_available() -> bool:
-    """本地推理服务端口探活（30s 缓存），不在则回退 DeepSeek。"""
+    """本地推理已退役(2026-12-19)：开关关闭直接回退 DeepSeek；开启时端口探活（30s 缓存）。"""
+    from .settings import LOCAL_LLM_ENABLED
+
+    if not LOCAL_LLM_ENABLED:
+        return False
     now = time.time()
     if now - _local_cache["ts"] < 30:
         return _local_cache["ok"]

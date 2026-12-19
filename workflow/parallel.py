@@ -156,10 +156,14 @@ def mirror_live(state: dict, sim_orders: list) -> dict:
             if target == cur:
                 continue
             stop, tp = o.get("止损价"), o.get("止盈价")
-            limits = position_limits(lb, code, price, stop or price * 0.98, lb.equity(prices), prices,
-                                     floor=live_floor(), principal=LIVE_INITIAL_CASH,
-                                     cap_pct=LIVE_PER_TRADE_RISK_CAP_PCT)
-            target = max(-limits["max_lots"], min(limits["max_lots"], target))
+            from .execution import resolve_target
+
+            res = resolve_target(lb, code, target, price, stop or price * 0.98, tp, lb.equity(prices), prices,
+                                 floor=live_floor(), principal=LIVE_INITIAL_CASH,
+                                 cap_pct=LIVE_PER_TRADE_RISK_CAP_PCT)
+            if res["reason"]:
+                continue
+            target = res["target"]
             if target == cur:
                 continue
             opening = abs(target) > abs(cur) and (cur == 0 or (target > 0) == (cur > 0))

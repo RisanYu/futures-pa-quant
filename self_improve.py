@@ -36,6 +36,7 @@ SUITES = [
     ("risk_cap", [PYTHON, "-u", "-X", "utf8", "tests/test_risk_cap.py"]),
     ("floor_ratchet", [PYTHON, "-u", "-X", "utf8", "tests/test_floor_ratchet.py"]),
     ("benchmark", [PYTHON, "-u", "-X", "utf8", "tests/test_benchmark.py"]),
+    ("engine_invariance", [PYTHON, "-u", "-X", "utf8", "tests/test_engine_invariance.py"]),
     ("audit", [PYTHON, "-u", "-X", "utf8", "decision_audit.py"]),
     ("loss_review", [PYTHON, "-u", "-X", "utf8", "loss_review.py"]),
     ("loss_review_test", [PYTHON, "-u", "-X", "utf8", "tests/test_loss_review.py"]),

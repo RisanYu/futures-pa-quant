@@ -372,17 +372,16 @@ _COMPACT_RULES = (
 
 
 def analyze_compact(llm, code: str, name: str, bars, timeframe: str = "1d") -> PADecision:
-    """本地小模型专用紧凑PA：只喂100根K线+规则（~3k token）。
+    """紧凑PA：只喂100根K线+规则（~3k token）。本地4B已退役，现走DeepSeek。
 
-    上游编排器整包加载 prompt_engineering 语料（~18万token），超出本地ctx；
-    紧凑路径与 DeepSeek 全量路径做配对对照，验证免费本地能否替代。
+    提示词顺序借鉴 Self-Evolving_Trader：规则/硬性要求在前，最新行情放最底部（注意力最高处）。
     """
     sel = list(bars)[-PA_ANALYSIS_BARS:]
     lines = "\n".join(
         f"{datetime.fromtimestamp(b.ts_open / 1000):%m-%d} 开{b.open:.0f} 高{b.high:.0f} 低{b.low:.0f} 收{b.close:.0f}"
         for b in sel
     )
-    prompt = f"你是期货价格行为分析师。{name} {timeframe} 最近{len(sel)}根：\n{lines}\n{_COMPACT_RULES}"
+    prompt = f"你是期货价格行为分析师。{_COMPACT_RULES}\n以下是{name} {timeframe} 最近{len(sel)}根K线（最新在最后）：\n{lines}"
     try:
         reply = llm.invoke([{"role": "user", "content": prompt}])
     except Exception as exc:  # noqa: BLE001

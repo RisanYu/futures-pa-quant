@@ -1,13 +1,13 @@
-"""节流阀测试：空仓无波动跳过、连续无动作拉长间隔减品种；日预算已取消(2026-12-16)不再gate。"""
+"""节流已取消(人工批准2026-12-19 token不省)：任何streak/波动/持仓状态都run、固定间隔与品种数。"""
 from __future__ import annotations
 
 import sys
 from pathlib import Path
-from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import run_session as rs
+from workflow.settings import SESSION_INTERVAL_MIN
 
 RESULTS = []
 
@@ -17,36 +17,11 @@ def check(name, cond, detail=""):
     print(f"[{'PASS' if cond else 'FAIL'}] {name} {detail}")
 
 
-class FakeBroker:
-    def __init__(self, positions): self.positions = positions
-
-
 def main():
-    snap = {"fg": 860.0}
-    with mock.patch.object(rs, "md_live_prices", return_value={"fg": 861.0}), \
-         mock.patch("workflow.risk.make_broker", return_value=FakeBroker([])), \
-         mock.patch("workflow.token_cost.today_total", return_value=1.0), \
-         mock.patch("builtins.open", mock.mock_open(read_data="[]")):
-        mode, pa, iv = rs.governor(0, snap)
-        check("有波动/初始→run", mode == "run", mode)
-        mode, pa, iv = rs.governor(2, {"fg": 860.0})
-        check("空仓无波动streak2→skip", mode == "skip", mode)
-        mode, pa, iv = rs.governor(3, {"fg": 800.0})
-        check("streak3→pa2间隔20", mode == "run" and pa == 2 and iv == 20, f"{pa}/{iv}")
-        mode, pa, iv = rs.governor(6, {"fg": 800.0})
-        check("streak6→pa1间隔30", mode == "run" and pa == 1 and iv == 30, f"{pa}/{iv}")
-    with mock.patch.object(rs, "md_live_prices", return_value={"fg": 861.0}), \
-         mock.patch("workflow.risk.make_broker", return_value=FakeBroker([])), \
-         mock.patch("workflow.token_cost.today_total", return_value=99.0), \
-         mock.patch("builtins.open", mock.mock_open(read_data="[]")):
-        mode, pa, iv = rs.governor(0, snap)
-        check("预算已取消: 高token不再gate, streak0→run", mode == "run", mode)
-    with mock.patch.object(rs, "md_live_prices", return_value={"fg": 900.0}), \
-         mock.patch("workflow.risk.make_broker", return_value=FakeBroker([])), \
-         mock.patch("workflow.token_cost.today_total", return_value=99.0), \
-         mock.patch("builtins.open", mock.mock_open(read_data="[]")):
-        mode, pa, iv = rs.governor(0, snap)
-        check("超预算但急变→仍run", mode == "run", mode)
+    for streak in (0, 2, 3, 6, 12):
+        for snap in ({"fg": 860.0}, {"fg": 800.0}, {}):
+            mode, pa, iv = rs.governor(streak, snap)
+            check(f"streak{streak} snap{len(snap)}→run固定档", mode == "run" and pa == 4 and iv == SESSION_INTERVAL_MIN, f"{mode}/{pa}/{iv}")
     failed = [n for n, ok in RESULTS if not ok]
     print(f"\n{len(RESULTS) - len(failed)}/{len(RESULTS)} 通过")
     if failed:

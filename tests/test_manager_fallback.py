@@ -31,9 +31,10 @@ def main():
     lv = nodes.sr_scan({})
     state = {"prices": {}, "pa_mode": "盘中15分钟", "levels": lv["levels"], "levels_intraday": lv["levels_intraday"],
              "long_candidates": [], "short_candidates": []}
-    with patch.object(nodes, "_broker", return_value=stub):
+    with patch.object(nodes, "_broker", return_value=stub), \
+         patch.object(nodes, "build_llm", side_effect=RuntimeError("模拟DS故障")):
         out = nodes.portfolio(state)
-        check("无候选无持仓跳过LLM", "跳过经理LLM" in out["plan"]["summary"] and out["plan"]["usage"]["total_tokens"] == 0)
+        check("无候选无持仓也跑经理(token不省)→DS故障时规则接管", "规则经理接管" in out["plan"]["summary"])
 
     from workflow import market_data as md
     prices = md.live_prices(["fg"])
