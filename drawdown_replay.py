@@ -35,10 +35,10 @@ def replay(code: str, direction: str, start: int, end: int, tol: float | None = 
     inst = BY_CODE[code]
     b = PaperBroker(Path(tempfile.mkdtemp()) / "a.json", {code: Instrument(inst.multiplier, inst.margin_rate, inst.fee_per_lot, inst.price_tick)}, initial_cash=5000)
     from workflow import ablation
-    from workflow.risk import gap_unsafe, position_limits
+    from workflow.risk import gap_unsafe, gap_overnight_allowed, position_limits
 
     entry0 = float(seg["close"].iloc[0])
-    intraday_only = gap_unsafe(code, entry0, 5000.0)
+    intraday_only = gap_unsafe(code, entry0, 5000.0) and not gap_overnight_allowed(code, entry0, 5000.0, 1)
     peak_eq = 5000.0
     max_dd = 0.0
     floor_ratchet = PRINCIPAL * (1 - (SIM_FLOOR_PCT if tol is None else tol))
@@ -51,6 +51,8 @@ def replay(code: str, direction: str, start: int, end: int, tol: float | None = 
     prev_close = entry0
     last_lots = 0
     trade_pnls: list[float] = []
+    last_stop_i = -10 ** 9
+    from workflow.settings import STOP_COOLDOWN_DAYS
     for i, r in enumerate(seg.itertuples()):
         day = str(r.time)[:10] if isinstance(r.time, str) else __import__("datetime").datetime.fromtimestamp(int(r.time)).strftime("%Y-%m-%d")
         if cur_day is not None and day != cur_day:
@@ -61,7 +63,7 @@ def replay(code: str, direction: str, start: int, end: int, tol: float | None = 
         if intraday_only:
             # 日内代理：前一日收盘信号→当日开盘进→当日收盘平（含日内止损），不留隔夜
             sig = ablation.baseline_tail(code, df.iloc[: start + i])
-            if sig.get("direction"):
+            if sig.get("direction") and (i - last_stop_i) >= STOP_COOLDOWN_DAYS:
                 sign = 1 if sig["direction"] == "long" else -1
                 stop = sig.get("stop")
                 limits = position_limits(b, code, o, stop, b.equity({code: o}), {code: o},
@@ -73,6 +75,7 @@ def replay(code: str, direction: str, start: int, end: int, tol: float | None = 
                     if fills:
                         if stop_bar is None:
                             stop_bar = i
+                        last_stop_i = i
                         trade_pnls += [f.get("pnl", 0) - f.get("fee", 0) for f in fills]
                     else:
                         r0 = b.order(code, 0, px, reason="回放日内平")
@@ -80,7 +83,7 @@ def replay(code: str, direction: str, start: int, end: int, tol: float | None = 
                     closes += 1
         elif b.position(code) is None:
             sig = ablation.baseline_tail(code, df.iloc[: start + i + 1])
-            if sig.get("direction"):
+            if sig.get("direction") and (i - last_stop_i) >= STOP_COOLDOWN_DAYS:
                 sign = 1 if sig["direction"] == "long" else -1
                 stop = sig.get("stop")
                 limits = position_limits(b, code, px, stop, b.equity({code: px}), {code: px},
@@ -94,6 +97,7 @@ def replay(code: str, direction: str, start: int, end: int, tol: float | None = 
             if fills:
                 if stop_bar is None:
                     stop_bar = i
+                last_stop_i = i
                 trade_pnls += [f.get("pnl", 0) - f.get("fee", 0) for f in fills]
                 closes += 1
                 opened_bar = None

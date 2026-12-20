@@ -90,6 +90,28 @@ def baseline_tail(code: str, hist: pd.DataFrame) -> dict:
             "reason": f"波动率带{atr / ref:.3f}+MA20趋势+无目标尾巴"}
 
 
+def stop_cooldown_active(code: str, fills: list, now_ts: float, days: int | None = None) -> bool:
+    """止损后冷却期内（默认 STOP_COOLDOWN_DAYS）禁止 tail 立即再进场；回踩再入场源不受限。"""
+    from datetime import datetime
+
+    from .settings import STOP_COOLDOWN_DAYS
+
+    d = STOP_COOLDOWN_DAYS if days is None else days
+    last_stop = None
+    for f in fills:
+        if f.get("code") != code or not (f.get("action") or "").startswith("close_"):
+            continue
+        if "止损" not in (f.get("reason") or ""):
+            continue
+        try:
+            ts = datetime.fromisoformat(f["time"]).timestamp()
+        except (KeyError, TypeError, ValueError):
+            continue
+        if last_stop is None or ts > last_stop:
+            last_stop = ts
+    return last_stop is not None and (now_ts - last_stop) < d * 86400
+
+
 def reentry_signal(code: str, hist: pd.DataFrame, equity: float) -> dict | None:
     """止损后趋势未坏+回踩MA20再入场（离线 e=0.281，人工批准采纳）。状态less：从成交流水读上次止损。"""
     from datetime import datetime

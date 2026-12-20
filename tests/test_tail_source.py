@@ -67,6 +67,19 @@ def main():
         check("有目标单不走尾巴时间止损", not position_mgmt.tail_exit(pos2, now))
         pos3 = SimpleNamespace(symbol="fg", take_profit=None, opened_at=datetime.fromtimestamp(now - 10 * 86400).isoformat(timespec="seconds"))
         check("10天不触发", not position_mgmt.tail_exit(pos3, now))
+    from datetime import datetime as _dt
+
+    now_ts = _dt(2026, 12, 20, 12, 0).timestamp()
+    fills_stop = [{"code": "cs", "action": "close_short", "reason": "实时止损",
+                   "time": _dt.fromtimestamp(now_ts - 1 * 86400).isoformat(timespec="seconds")}]
+    fills_old = [{"code": "cs", "action": "close_short", "reason": "实时止损",
+                  "time": _dt.fromtimestamp(now_ts - 5 * 86400).isoformat(timespec="seconds")}]
+    fills_tp = [{"code": "cs", "action": "close_short", "reason": "实时止盈",
+                 "time": _dt.fromtimestamp(now_ts - 1 * 86400).isoformat(timespec="seconds")}]
+    check("止损1天内冷却生效", ablation.stop_cooldown_active("cs", fills_stop, now_ts))
+    check("止损5天后冷却解除", not ablation.stop_cooldown_active("cs", fills_old, now_ts))
+    check("止盈不触发冷却", not ablation.stop_cooldown_active("cs", fills_tp, now_ts))
+    check("他品种止损不影响", not ablation.stop_cooldown_active("c", fills_stop, now_ts))
     print(f"=== tail_source {len(FAILS)} 失败 ===")
     sys.exit(1 if FAILS else 0)
 

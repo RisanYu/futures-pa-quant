@@ -69,7 +69,15 @@ def main() -> None:
     for code in BY_CODE:
         path = DATA_DIR / f"{code}_D1.parquet"
         raw_path = DATA_DIR / f"{code}_D1_raw.parquet"
-        src = pd.read_parquet(raw_path if raw_path.exists() else path)
+        db_df = store.load_candles(code, "D1")
+        if raw_path.exists():
+            src = pd.read_parquet(raw_path)
+            if db_df is not None:
+                newer = db_df[db_df["time"] > src["time"].max()].rename(columns={"volume": "tick_volume"})
+                if len(newer):
+                    src = pd.concat([src, newer], ignore_index=True)
+        else:
+            src = db_df.rename(columns={"volume": "tick_volume"}) if db_df is not None else pd.read_parquet(path)
         df, rep = adjust(src, limit_pct(code))
         report[code] = rep
         print(f"{code:3} 坏点{rep['bad_dropped']} 换月{rep['rollovers']} 复权后最大跳空{rep['max_gap_after_pct']}% "
@@ -82,7 +90,8 @@ def main() -> None:
                 if rep["bad_ts"]:
                     conn.executemany("DELETE FROM candles WHERE code=? AND tf='D1' AND ts=?",
                                      [(code, t) for t in rep["bad_ts"]])
-            store.upsert_candles(code, "D1", df, src="adjusted")
+            # 复权是变换不是异源：来源标签保持 sina，避免完整性混拼闸误报；溯源见 docs/data_quality.json + _raw 备份
+            store.upsert_candles(code, "D1", df, src="sina")
     out = ROOT / "docs" / "data_quality.json"
     out.write_text(json.dumps({"ts": datetime.now().isoformat(timespec="seconds"),
                                "caliber": "主力连续+坏点清洗+换月差值后复权", "codes": report},

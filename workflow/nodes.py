@@ -381,6 +381,13 @@ def _screen(state: WorkflowState, direction: str) -> list[dict]:
             # 尾巴/再入场为日线级信号：盘中时段也执行（时效26h），不再因20分钟时效过期而错过
             b = ablation.baseline_tail(code, _read(code))
             src = "tail"
+            if b.get("direction") and ablation.stop_cooldown_active(code, broker.fills, datetime.now().timestamp()):
+                # 止损冷却期：tail 不立即再进场，仅回踩再入场源可进（churn 实测负贡献）
+                r = ablation.reentry_signal(code, _read(code), equity)
+                if r:
+                    b, src = r, "reentry"
+                else:
+                    b = {"direction": None, "order_type": "不下单", "reason": "止损冷却期"}
             if not b.get("direction"):
                 r = ablation.reentry_signal(code, _read(code), equity)
                 if r:
@@ -900,10 +907,11 @@ def _execute_locked(state: WorkflowState) -> dict:
             if item and current != 0:
                 broker.order(code, target, price, stop, target_price, "更新止损止盈")
             continue
-        # 隔夜缺口保护：缺口不安全品种在收盘前窗口强制平隔夜（日内仍由止损管）
-        from .risk import gap_unsafe
+        # 隔夜缺口保护：动态闸——缓冲不足最坏跌停缺口才在收盘窗口强制平（日内仍由止损管）
+        from .risk import gap_unsafe, gap_overnight_allowed
 
-        if target != 0 and gap_unsafe(code, price, equity) and _contracts.flat_deadline(datetime.now()):
+        if target != 0 and gap_unsafe(code, price, equity) and _contracts.flat_deadline(datetime.now()) \
+                and not gap_overnight_allowed(code, price, equity, abs(target)):
             target = 0
             stop = target_price = None
             note = (note + "｜隔夜缺口保护强制平") if note else "隔夜缺口保护强制平"
