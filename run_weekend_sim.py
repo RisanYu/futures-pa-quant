@@ -64,7 +64,7 @@ def main() -> None:
         if is_trading_day(datetime.now().date()):
             print("交易日：周末回放退出，真实模拟盘接管", flush=True)
             return
-        seed = int(datetime.now().strftime("%Y%m%d%H")) // 1
+        seed = int(datetime.now().strftime("%Y%m%d%H%M"))
         rec = run_batch(args.batch, seed)
         with open(journal, "a", encoding="utf-8") as out:
             out.write(json.dumps(rec, ensure_ascii=False) + "\n")

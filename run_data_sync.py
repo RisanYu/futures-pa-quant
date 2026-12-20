@@ -121,9 +121,13 @@ def main() -> None:
     last_daily = ""
     last_intraday = 0.0
     last_confirm = 0.0
+    last_hb = 0.0
     while True:
         now = datetime.now()
         sources.heartbeat()
+        if not is_trading_day(now.date()) and time.monotonic() - last_hb >= 1800:
+            log("休市心跳：数据同步常驻待开盘（无新行情不增量）")
+            last_hb = time.monotonic()
         if is_trading_day(now.date()):
             today = now.strftime("%Y-%m-%d")
             if now.time() >= clock(15, 5) and last_daily != today:

@@ -112,6 +112,12 @@
   </section>
 
   <section class="glass table-card">
+    <h2>运行状态 · 休市/周末 <span class="muted" style="font-weight:400;font-size:12px">（休市无新行情→真实盘无新成交属正常；周末回放=同引擎历史窗口离线证据，不计证明门槛）</span></h2>
+    <div class="stats" id="weekendStats"></div>
+    <div class="empty" id="weekendInfo">加载运行状态…</div>
+  </section>
+
+  <section class="glass table-card">
     <h2>基准对照 · 红利低波全收益 H20269 <span class="muted" style="font-weight:400;font-size:12px">（外部研究披露口径：含分红未扣费；我们含摩擦。重叠窗口短，只看路径形态，不作业绩对比）</span></h2>
     <div class="stats" id="benchStats"></div>
     <canvas id="benchChart" style="height:220px"></canvas>
@@ -551,6 +557,25 @@
   });
   klineCanvas.addEventListener("mouseleave", () => { $("ktip").style.display = "none"; });
 
+  async function loadWeekend() {
+    try {
+      const w = await (await fetch("/api/weekend", { cache: "no-store" })).json();
+      const hb = w.heartbeat || {};
+      const age = (t) => t ? Math.round((Date.now() - Date.parse(t)) / 60000) + "分钟前" : "无";
+      $("weekendStats").innerHTML =
+        `<div class="glass stat"><div class="k">市场状态</div><div class="v">${w.trading_day ? "交易日" : "休市"}</div></div>` +
+        `<div class="glass stat"><div class="k">真实盘最后成交</div><div class="v" style="font-size:15px">${(w.last_fill || "—").replace("T", " ").slice(5, 16)}</div></div>` +
+        `<div class="glass stat"><div class="k">周末回放累计</div><div class="v">${w.weekend_closes} 笔</div></div>` +
+        `<div class="glass stat"><div class="k">回放均盈亏 / 胜率</div><div class="v" style="font-size:15px">${w.weekend_mean == null ? "—" : w.weekend_mean + "元"} / ${w.weekend_win == null ? "—" : w.weekend_win + "%"}</div></div>` +
+        `<div class="glass stat"><div class="k">回放触保本线</div><div class="v">${w.weekend_breaches} 段</div></div>`;
+      $("weekendInfo").textContent =
+        `最近批次 ${w.last_batch || "—"}（共${w.weekend_batches}批）｜心跳：session ${age(hb.session)} · 周末回放 ${age(hb.weekend)} · 数据同步 ${age(hb.sync)}｜` +
+        (w.trading_day ? "交易日真实模拟盘按周期运行。" : "休市：真实盘空转待开盘，周末回放每30分钟一批攒离线证据。");
+    } catch (e) {
+      $("weekendInfo").textContent = "运行状态加载失败：" + e.message;
+    }
+  }
+
   async function loadBench() {
     try {
       const [bm, cur] = await Promise.all([
@@ -625,6 +650,8 @@
   setInterval(tick, 3000);
   loadBench();
   setInterval(loadBench, 60000);
+  loadWeekend();
+  setInterval(loadWeekend, 30000);
 </script>
 </body>
 </html>

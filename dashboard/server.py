@@ -377,6 +377,44 @@ def _equity_curve() -> dict:
     return {"initial": initial, "points": points}
 
 
+def _weekend() -> dict:
+    """休市/周末运行状态：真实盘最后活动 + 周末回放累计 + 进程心跳，让"在跑"可见。"""
+    from workflow import store
+    from workflow.calendar import is_trading_day
+
+    journal = STATE_DIR / "weekend_sim.jsonl"
+    recs = []
+    if journal.exists():
+        for line in journal.read_text(encoding="utf-8").splitlines():
+            try:
+                recs.append(json.loads(line))
+            except json.JSONDecodeError:
+                continue
+    pnls_n = sum(r.get("closes", 0) for r in recs)
+    net = sum(r.get("net", 0) for r in recs)
+    wins = sum(r.get("closes", 0) * r.get("win", 0) / 100 for r in recs)
+    last_fill = store.query("SELECT MAX(time) t FROM fills")[0]["t"]
+    last_dec = store.query("SELECT MAX(ts) t FROM decisions")[0]["t"]
+
+    def hb(name):
+        p = STATE_DIR / name
+        return datetime.fromtimestamp(p.stat().st_mtime).isoformat(timespec="seconds") if p.exists() else None
+
+    return {
+        "trading_day": is_trading_day(datetime.now().date()),
+        "last_fill": last_fill,
+        "last_decision": last_dec,
+        "weekend_batches": len(recs),
+        "weekend_closes": pnls_n,
+        "weekend_mean": round(net / pnls_n, 1) if pnls_n else None,
+        "weekend_win": round(wins / pnls_n * 100, 1) if pnls_n else None,
+        "weekend_net": round(net, 1),
+        "weekend_breaches": sum(r.get("floor_breaches", 0) for r in recs),
+        "last_batch": recs[-1]["ts"] if recs else None,
+        "heartbeat": {"session": hb("session.log"), "weekend": hb("weekend_sim.log"), "sync": hb("data_sync.log")},
+    }
+
+
 def _strategy(code: str) -> dict:
     from workflow import store
 
@@ -437,6 +475,8 @@ class Handler(BaseHTTPRequestHandler):
             body, content_type = json.dumps(_benchmark(), ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8"
         elif self.path.startswith("/api/equity_curve"):
             body, content_type = json.dumps(_equity_curve(), ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8"
+        elif self.path.startswith("/api/weekend"):
+            body, content_type = json.dumps(_weekend(), ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8"
         elif self.path.startswith("/api/symbols"):
             body = json.dumps([{"code": v.code, "name": v.name} for v in UNIVERSE], ensure_ascii=False).encode("utf-8")
             content_type = "application/json; charset=utf-8"

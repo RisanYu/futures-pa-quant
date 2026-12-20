@@ -27,6 +27,13 @@ def main():
     rec = ws.run_batch(4, 20261219)
     check("批次含段数/笔数/均值/胜率/触线", all(k in rec for k in ("segments", "closes", "mean", "win", "net", "max_dd_pct", "floor_breaches")))
     check("批次段数=4", rec["segments"] == 4, rec["segments"])
+    rec2 = ws.run_batch(4, 202612191030)
+    check("分钟级种子不再产生重复批次", (rec2["closes"], rec2["net"]) != (rec["closes"], rec["net"]), f"{rec['net']} vs {rec2['net']}")
+    from dashboard import server
+
+    w = server._weekend()
+    check("周末状态接口字段齐", all(k in w for k in ("trading_day", "last_fill", "weekend_batches", "weekend_closes", "weekend_mean", "heartbeat")))
+    check("心跳含session/weekend", "session" in w["heartbeat"] and "weekend" in w["heartbeat"])
     check("批次不写journal", not (ws.STATE_DIR / "weekend_sim.jsonl").exists() or rec["ts"] not in (ws.STATE_DIR / "weekend_sim.jsonl").read_text(encoding="utf-8"))
     print(f"=== weekend_sim {len(FAILS)} 失败 ===")
     sys.exit(1 if FAILS else 0)
