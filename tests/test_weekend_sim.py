@@ -34,6 +34,14 @@ def main():
     w = server._weekend()
     check("周末状态接口字段齐", all(k in w for k in ("trading_day", "last_fill", "weekend_batches", "weekend_closes", "weekend_mean", "heartbeat")))
     check("心跳含session/weekend", "session" in w["heartbeat"] and "weekend" in w["heartbeat"])
+    import inspect
+    import run_data_sync
+    import run_health_monitor
+
+    src = inspect.getsource(run_data_sync.main)
+    hb_sec = 600 if "last_hb >= 600" in src else (1800 if "last_hb >= 1800" in src else 0)
+    mon_src = inspect.getsource(run_health_monitor)
+    check("休市心跳间隔<健康断流阈值(防假告警)", hb_sec > 0 and hb_sec / 60 < 20 and "age > 20" in mon_src, f"hb={hb_sec}s")
     check("批次不写journal", not (ws.STATE_DIR / "weekend_sim.jsonl").exists() or rec["ts"] not in (ws.STATE_DIR / "weekend_sim.jsonl").read_text(encoding="utf-8"))
     print(f"=== weekend_sim {len(FAILS)} 失败 ===")
     sys.exit(1 if FAILS else 0)

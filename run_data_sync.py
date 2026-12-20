@@ -125,7 +125,7 @@ def main() -> None:
     while True:
         now = datetime.now()
         sources.heartbeat()
-        if not is_trading_day(now.date()) and time.monotonic() - last_hb >= 1800:
+        if not is_trading_day(now.date()) and time.monotonic() - last_hb >= 600:
             log("休市心跳：数据同步常驻待开盘（无新行情不增量）")
             last_hb = time.monotonic()
         if is_trading_day(now.date()):
