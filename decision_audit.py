@@ -89,14 +89,17 @@ def audit_decisions(day: str, hours: float):
 def audit_money(day: str):
     broker = make_broker()
     fills = store.query("SELECT * FROM fills WHERE time>=? ORDER BY time", (day + "T00:00",))
+    # 开仓可能在前一交易日：从全量流水重建持仓开仓费，否则跨日平仓会少扣开仓费（2026-12-21 差1.5元）
     open_fee: dict = {}
     net = 0.0
-    for f in fills:
+    for f in store.query("SELECT time,code,action,fee,pnl FROM fills ORDER BY time"):
         a = f["action"] or ""
         if a.startswith("open_"):
             open_fee[f["code"]] = f["fee"] or 0
         elif a.startswith("close_"):
-            net += (f["pnl"] or 0) - (f["fee"] or 0) - open_fee.pop(f["code"], 0)
+            fee0 = open_fee.pop(f["code"], 0)
+            if f["time"] >= day + "T00:00":
+                net += (f["pnl"] or 0) - (f["fee"] or 0) - fee0
     ok(f"今日平仓净盈亏 {net:.1f} 元（{len(fills)} 条流水，含双边手续费）")
     blank = [f for f in fills if (f["action"] or "").startswith("close_") and not (f["reason"] or "").strip()]
     if blank:
@@ -171,7 +174,11 @@ def audit_processes():
             bug(f"{role} 有 {n} 个实例（重复下单风险）")
         elif n == 0:
             warn(f"{role} 不在运行")
-    if "llama-server.exe" in out:
+    from workflow.settings import LOCAL_LLM_ENABLED
+
+    if not LOCAL_LLM_ENABLED:
+        ok("本地推理已退役(2026-12-19人工批准)，走 DeepSeek")
+    elif "llama-server.exe" in out:
         ok("本地推理服务在运行")
     else:
         warn("本地推理服务不在运行（会回退 DeepSeek）")

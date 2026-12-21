@@ -1,6 +1,6 @@
 {
- "ts": "2026-12-20T19:11:26",
- "caliber": "主力连续+坏点清洗+换月差值后复权",
+ "ts": "2026-12-21T17:14:09",
+ "caliber": "主力连续+坏点清洗+换月比例后复权",
  "codes": {
   "c": {
    "bad_dropped": 0,
@@ -27,7 +27,7 @@
      "move60_pct": -14.6
     }
    ],
-   "bars": 5336
+   "bars": 5337
   },
   "cs": {
    "bad_dropped": 1,
@@ -56,7 +56,7 @@
      "move60_pct": -21.3
     }
    ],
-   "bars": 2912
+   "bars": 2913
   },
   "m": {
    "bad_dropped": 0,
@@ -83,7 +83,7 @@
      "move60_pct": -24.2
     }
    ],
-   "bars": 5344
+   "bars": 5345
   },
   "rm": {
    "bad_dropped": 0,
@@ -110,7 +110,7 @@
      "move60_pct": -25.6
     }
    ],
-   "bars": 3388
+   "bars": 3389
   },
   "ma": {
    "bad_dropped": 0,
@@ -137,7 +137,7 @@
      "move60_pct": -35.4
     }
    ],
-   "bars": 2906
+   "bars": 2907
   },
   "ta": {
    "bad_dropped": 0,
@@ -164,7 +164,7 @@
      "move60_pct": -40.5
     }
    ],
-   "bars": 4860
+   "bars": 4861
   },
   "fg": {
    "bad_dropped": 0,
@@ -191,7 +191,7 @@
      "move60_pct": -41.7
     }
    ],
-   "bars": 3402
+   "bars": 3403
   },
   "sa": {
    "bad_dropped": 0,
@@ -218,7 +218,7 @@
      "move60_pct": -37.8
     }
    ],
-   "bars": 1706
+   "bars": 1707
   },
   "ur": {
    "bad_dropped": 0,
@@ -245,7 +245,7 @@
      "move60_pct": -28.4
     }
    ],
-   "bars": 1785
+   "bars": 1786
   },
   "v": {
    "bad_dropped": 0,
@@ -272,7 +272,7 @@
      "move60_pct": -34.7
     }
    ],
-   "bars": 4259
+   "bars": 4260
   },
   "rb": {
    "bad_dropped": 0,
@@ -299,7 +299,7 @@
      "move60_pct": -26.3
     }
    ],
-   "bars": 4306
+   "bars": 4307
   },
   "sr": {
    "bad_dropped": 0,
@@ -326,7 +326,7 @@
      "move60_pct": -25.6
     }
    ],
-   "bars": 5086
+   "bars": 5087
   }
  }
 }

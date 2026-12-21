@@ -40,6 +40,7 @@ def main():
     backend = Backend()
     try:
         with mock.patch.object(parallel, "LIVE_ACCOUNT_PATH", tmp), \
+             mock.patch.object(parallel, "LIVE_PRINCIPAL_PATH", tmp.parent / "live_principal.json"), \
              mock.patch.object(parallel, "live_config", return_value={"enabled": True, "environment": "simnow"}), \
              mock.patch.object(parallel, "get_backend", return_value=backend), \
              mock.patch.object(store, "sync_fills", return_value=0):

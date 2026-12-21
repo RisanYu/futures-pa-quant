@@ -84,7 +84,11 @@ def sync_confirm() -> None:
 
 def sync_daily() -> None:
     md.update_all(DATA_DIR, UNIVERSE)
-    log("日线收盘同步完成")
+    # 换月复权必须每日重做：raw 备份+新bar → 比例后复权 → 写回DB，否则原始新bar会覆盖复权序列(2026-12-21事故)
+    from workflow import data_quality
+
+    rep = data_quality.apply_all(apply=True)
+    log(f"日线收盘同步完成（含换月复权 {len(rep.get('codes', {}))} 品种）")
     for v in UNIVERSE[:4]:
         diff = sources.crosscheck_daily(v)
         if diff is not None and diff > 0.5:

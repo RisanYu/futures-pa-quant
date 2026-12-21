@@ -167,8 +167,10 @@ def position_limits(broker: PaperBroker, code: str, price: float, stop, equity: 
 
     per_lot_gap = per_lot_notional * limit_pct(code)
     max_lots = max(0, min(risk_lots, leverage_lots, margin_lots, MAX_LOTS))
-    # 风险墙优先于名义墙：单手续损≤有效风险帽 且保证金够时，至少允许1手（仅限1手）
-    rescued = max_lots == 0 and per_lot_risk > 0 and margin_lots >= 1 and per_lot_risk <= wall
+    # 风险墙优先于名义墙：单手续损≤有效风险帽 且保证金够时，至少允许1手（仅限1手）；
+    # 仅当无其他持仓时豁免——否则新开会计入总名义后被强平旧仓（2026-12-21 玉米开仓挤掉淀粉事故）
+    others_notional = notional_value(broker, prices, exclude=code)
+    rescued = max_lots == 0 and per_lot_risk > 0 and margin_lots >= 1 and per_lot_risk <= wall and others_notional <= 0
     if rescued:
         max_lots = 1
 
@@ -203,6 +205,21 @@ def gap_unsafe(code: str, price: float, equity: float, floor: float | None = Non
     return price * inst.multiplier * limit_pct(code) > risk_budget(equity, floor, principal)
 
 
+def gap_overnight_allowed(code: str, price: float, equity: float, lots: int = 1,
+                          floor: float | None = None) -> bool:
+    """动态缺口闸：缓冲(权益-保本线) >= 该持仓最坏跌停缺口损失 才允许留隔夜。
+    实盘10%容忍度下缓冲小，会自动保持仅日内；开关关闭则回到一刀切仅日内。"""
+    from .contracts import limit_pct
+    from .settings import GAP_DYNAMIC_GUARD
+
+    if not GAP_DYNAMIC_GUARD:
+        return False
+    inst = instruments()[code]
+    worst = price * inst.multiplier * limit_pct(code) * max(1, lots)
+    buffer = equity - (floor_equity() if floor is None else floor)
+    return buffer >= worst
+
+
 def enforce_caps(broker: PaperBroker, prices: dict, floor: float | None = None, leverage: float | None = None) -> list[dict]:
     """触及保本线清仓停手；超出总杠杆上限则减掉名义市值最大的持仓。floor/leverage 可覆盖（实盘独立底线）。"""
     events = []
@@ -214,6 +231,10 @@ def enforce_caps(broker: PaperBroker, prices: dict, floor: float | None = None, 
             events.append({"品种": BY_CODE[pos.symbol].name, "原因": "保本线清仓", "成交": result["fills"]})
         return events
     cap = equity * (leverage_cap() if leverage is None else leverage)
+    if len(broker.positions) == 1:
+        # 单手最小豁免：单独一笔持仓被豁免放行时不因名义略超而被自己强平（多仓时仍严格按总名义墙）
+        p0 = broker.positions[0]
+        cap = max(cap, prices.get(p0.symbol, p0.open_price) * broker.instruments[p0.symbol].multiplier * p0.volume)
     while broker.positions and notional_value(broker, prices) > cap:
         pos = max(
             broker.positions,

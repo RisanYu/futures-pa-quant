@@ -38,6 +38,8 @@ SUITES = [
     ("benchmark", [PYTHON, "-u", "-X", "utf8", "tests/test_benchmark.py"]),
     ("engine_invariance", [PYTHON, "-u", "-X", "utf8", "tests/test_engine_invariance.py"]),
     ("weekend_sim", [PYTHON, "-u", "-X", "utf8", "tests/test_weekend_sim.py"]),
+    ("gap_guard", [PYTHON, "-u", "-X", "utf8", "tests/test_gap_guard.py"]),
+    ("rescue_conflict", [PYTHON, "-u", "-X", "utf8", "tests/test_rescue_conflict.py"]),
     ("audit", [PYTHON, "-u", "-X", "utf8", "decision_audit.py"]),
     ("loss_review", [PYTHON, "-u", "-X", "utf8", "loss_review.py"]),
     ("loss_review_test", [PYTHON, "-u", "-X", "utf8", "tests/test_loss_review.py"]),
