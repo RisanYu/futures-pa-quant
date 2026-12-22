@@ -162,3 +162,7 @@ UNIVERSE: tuple[Variety, ...] = (
 
 # 按品种滑点容忍跳数（最小变动价位不同）：环境变量 QUANT_SLIPPAGE_TICKS_<code> 覆盖
 SLIPPAGE_TICKS_BY_CODE = {v.code: int(os.environ.get(f"QUANT_SLIPPAGE_TICKS_{v.code}", str(MAX_SLIPPAGE_TICKS))) for v in UNIVERSE}
+# 高波动状态过滤(人工批准2026-12-22 抬夏普): 截面平均ATR% > 近60日80分位时暂停新开仓(持仓照常)
+VOL_REGIME_FILTER_ENABLED = True
+VOL_REGIME_PCT = 80
+VOL_REGIME_WINDOW = 60

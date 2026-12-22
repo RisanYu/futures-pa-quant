@@ -892,6 +892,9 @@ def _execute_locked(state: WorkflowState) -> dict:
     floor_hit = equity <= floor_equity()
     loss_limited = broker.day_start_equity - equity >= INITIAL_CASH * DAILY_LOSS_LIMIT_PCT
     wanted = {item["code"]: item for item in state.get("plan", {}).get("targets", [])}
+    from .vol_regime import market_vol_ok
+
+    vol_ok = market_vol_ok(list(NAMES))
     orders: list[dict] = []
     lev_ctx: dict = {}
     for grp in ("long_candidates", "short_candidates"):
@@ -924,6 +927,10 @@ def _execute_locked(state: WorkflowState) -> dict:
             )
             continue
         note = (item["reason"] if item else "") or ("经理目标0手，主动平仓" if target == 0 else "")
+        if target != 0 and current == 0 and not vol_ok:
+            orders.append({"品种": name, "动作": "拒绝", "目标手数": target,
+                           "原因": "高波动状态过滤：截面平均ATR%高于近60日80分位，暂停新开仓"})
+            continue
         if target == 0:
             stop = target_price = None
         else:
@@ -1000,7 +1007,7 @@ def _execute_locked(state: WorkflowState) -> dict:
                 "created_at": now.isoformat(timespec="seconds"),
                 "expires_at": (now + timedelta(minutes=PENDING_TTL_MIN)).isoformat(timespec="seconds"),
             }
-            for item in state.get("plan", {}).get("pending", [])
+            for item in (state.get("plan", {}).get("pending", []) if vol_ok else [])
         ]
         new_codes = {p["code"] for p in new}
         pending = [o for o in old if o["code"] not in new_codes] + new
