@@ -167,21 +167,35 @@ def mirror_live(state: dict, sim_orders: list) -> dict:
             if target == cur:
                 continue
             opening = abs(target) > abs(cur) and (cur == 0 or (target > 0) == (cur > 0))
-            intent = OrderIntent(
-                code, "long" if (target or cur) > 0 else "short",
-                "open" if opening else "close", abs(target - cur), price,
-                stop_loss=stop, take_profit=tp, reason=f"并行镜像:{o.get('原因') or ''}",
-            )
-            res = execute_with_protection(backend, intent, ExecParams())
-            if res.status in ("filled", "partial"):
-                lb.order(code, target, res.avg_price or price, stop, tp, f"并行镜像:{o.get('原因') or ''}")
+            closing = cur != 0 and (target == 0 or (target > 0) != (cur > 0))
+            # 反手/平仓/开仓统一拆步：反手=先平旧仓再开新仓，绝不下“反向平N手”的错单(2026-12-22实盘预检)
+            steps = []
+            if closing:
+                steps.append(("close", cur, abs(cur)))
+            if target != 0 and (opening or closing):
+                steps.append(("open", target, abs(target) if closing else abs(target - cur)))
+            if not steps:
+                continue
+            last_status, last_err = None, ""
+            for kind, tgt, vol in steps:
+                direction = "long" if tgt > 0 else "short"
+                intent = OrderIntent(code, direction, kind, vol, price, stop_loss=stop, take_profit=tp,
+                                     reason=f"并行镜像:{o.get('原因') or ''}")
+                res = execute_with_protection(backend, intent, ExecParams())
+                last_status, last_err = res.status, res.error
+                if res.status not in ("filled", "partial"):
+                    break
+                px = res.avg_price or price
+                new_pos = 0 if kind == "close" else tgt
+                lb.order(code, new_pos, px, stop if kind == "open" else None, tp if kind == "open" else None,
+                         f"并行镜像:{o.get('原因') or ''}")
                 store.sync_fills([{
                     "time": datetime.now().isoformat(timespec="seconds"), "symbol": code,
-                    "action": f"{'open' if opening else 'close'}_{'long' if (target or cur) > 0 else 'short'}",
-                    "volume": res.filled_volume, "price": res.avg_price or price, "pnl": 0.0,
+                    "action": f"{kind}_{direction}",
+                    "volume": res.filled_volume, "price": px, "pnl": 0.0,
                     "fee": 0.0, "reason": f"live:{o.get('原因') or ''}", "equity_after": lb.equity(prices),
                 }], source="live")
-            out.append({"code": code, "target": target, "status": res.status, "error": res.error})
+            out.append({"code": code, "target": target, "status": last_status, "error": last_err})
         events = enforce_caps(lb, prices, floor=live_floor(), leverage=2.0)
         if events:
             set_live_halt("实盘触独立保本线，一键停实盘（模拟盘不受影响）")

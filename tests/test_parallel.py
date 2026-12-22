@@ -56,6 +56,15 @@ def main():
             orders = [{"品种": "玻璃", "目标手数": 3, "状态": "ok", "止损价": 856.0, "止盈价": 894.0, "原因": "t"}]
             r = parallel.mirror_live(state, orders)
             check("证据未全满实盘限1手", r["orders"] and r["orders"][0]["target"] == LIVE_MAX_LOTS_PRE_PROOF, str(r))
+            sends0 = backend.sends
+            flip = [{"品种": "玻璃", "动作": "反手", "目标手数": -1, "状态": "ok", "止损价": 864.0, "止盈价": 820.0, "原因": "PA反向反手"}]
+            rf = parallel.mirror_live(state, flip)
+            pos = parallel.live_broker().position("fg")
+            check("反手镜像=先平旧仓再开新仓(2笔)", backend.sends == sends0 + 2 and pos is not None and pos.direction == "short" and abs(pos.volume) == 1,
+                  f"sends={backend.sends - sends0} pos={pos}")
+            _lb = parallel.live_broker()
+            _lb.order("fg", 0, 859.0, reason="测试清理")
+            _lb.save()
             # 一键停实盘 → 跳过，模拟盘订单不受影响
             parallel.set_live_halt("测试停实盘")
             r2 = parallel.mirror_live(state, orders)
