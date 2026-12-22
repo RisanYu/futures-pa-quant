@@ -224,6 +224,28 @@ def make_alpha_node(train_steps: int | None):
     return alpha_signal
 
 
+
+def _factor_decision(code: str, signals: dict) -> dict | None:
+    """因子独立信号源(人工批准2026-12-22): 仅OOS通过的品种、|pos|>=阈值，方向=因子方向，无目标尾巴式出场。"""
+    from .settings import FACTOR_ENTRY_THRESHOLD, FACTOR_SOURCE_ENABLED
+
+    if not FACTOR_SOURCE_ENABLED:
+        return None
+    sig = (signals or {}).get(code) or {}
+    if sig.get("state") != "ok":
+        return None
+    pos = sig.get("position")
+    if pos is None or abs(float(pos)) < FACTOR_ENTRY_THRESHOLD:
+        return None
+    try:
+        metrics = json.loads((ALPHA_WORK_DIR / f"metrics_{code}.json").read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    if not metrics.get("passed"):
+        return None
+    return {"direction": "long" if float(pos) > 0 else "short", "order_type": "市价单", "stop": None, "target": None,
+            "reason": f"因子独立源pos={float(pos):+.2f}(OOS通过)"}
+
 def _intraday_codes(state: WorkflowState, cap: int) -> list[str]:
     """盘中优先分析有持仓、当前额度开得起、以及因子信号最强的品种。"""
     broker = _broker()
@@ -394,6 +416,10 @@ def _screen(state: WorkflowState, direction: str) -> list[dict]:
                     b, src = r, "reentry"
             if not b.get("direction") and "盘中" in (state.get("pa_mode") or ""):
                 b, src = ablation.baseline_decision(code, _read(code)), "baseline"
+            if not b.get("direction"):
+                fb = _factor_decision(code, signals)
+                if fb:
+                    b, src = fb, "factor"
             decision = {
                 **pa,
                 "direction": b["direction"],
@@ -418,7 +444,7 @@ def _screen(state: WorkflowState, direction: str) -> list[dict]:
                 age_min = (datetime.now() - datetime.fromisoformat(decision["analyzed_at"])).total_seconds() / 60
             except ValueError:
                 age_min = None
-        daily_src = decision.get("source") in ("tail", "reentry", "baseline")
+        daily_src = decision.get("source") in ("tail", "reentry", "baseline", "factor")
         max_age = 20 if ("盘中" in (state.get("pa_mode") or "") and not daily_src) else 60 * 26
         if age_min is not None and age_min > max_age:
             continue
@@ -609,8 +635,8 @@ def _rule_manager(state: WorkflowState, broker, prices: dict, groups: dict) -> d
                 entry = float(prices[code])
             stop, target, ok, why, _ = entry_plan.refine_plan(
                 code, "long" if sign > 0 else "short", entry, levels,
-                allow_no_target=item.get("信号源") in ("tail", "reentry", "baseline") or "盘中" not in (state.get("pa_mode") or ""),
-                atr_period="D1" if item.get("信号源") in ("tail", "reentry", "baseline") else "15")
+                allow_no_target=item.get("信号源") in ("tail", "reentry", "baseline", "factor") or "盘中" not in (state.get("pa_mode") or ""),
+                atr_period="D1" if item.get("信号源") in ("tail", "reentry", "baseline", "factor") else "15")
             if not ok:
                 notes.append(f"{name}:{why}")
                 continue
@@ -733,8 +759,8 @@ def portfolio(state: WorkflowState) -> dict:
                 continue
             r_stop, r_target, r_ok, r_why, _ = entry_plan.refine_plan(
                 code, "long" if lots > 0 else "short", entry_px, _plan_levels(state, code),
-                allow_no_target=src_map.get(code) in ("tail", "reentry", "baseline") or "盘中" not in (state.get("pa_mode") or ""),
-                atr_period="D1" if src_map.get(code) in ("tail", "reentry", "baseline") else "15")
+                allow_no_target=src_map.get(code) in ("tail", "reentry", "baseline", "factor") or "盘中" not in (state.get("pa_mode") or ""),
+                atr_period="D1" if src_map.get(code) in ("tail", "reentry", "baseline", "factor") else "15")
             if not r_ok:
                 gate_rejected.append({"品种": item["symbol"], "类型": "立即入场", "原因": r_why})
                 continue
@@ -769,8 +795,8 @@ def portfolio(state: WorkflowState) -> dict:
                 continue
             r_stop, r_target, r_ok, r_why, _ = entry_plan.refine_plan(
                 CODES[item["symbol"]], "long" if sign > 0 else "short", entry, _plan_levels(state, CODES[item["symbol"]]),
-                allow_no_target=src_map.get(CODES[item["symbol"]]) in ("tail", "reentry", "baseline") or "盘中" not in (state.get("pa_mode") or ""),
-                atr_period="D1" if src_map.get(CODES[item["symbol"]]) in ("tail", "reentry", "baseline") else "15")
+                allow_no_target=src_map.get(CODES[item["symbol"]]) in ("tail", "reentry", "baseline", "factor") or "盘中" not in (state.get("pa_mode") or ""),
+                atr_period="D1" if src_map.get(CODES[item["symbol"]]) in ("tail", "reentry", "baseline", "factor") else "15")
             if not r_ok:
                 gate_rejected.append({"品种": item["symbol"], "类型": item["order_type"], "原因": r_why})
                 continue
