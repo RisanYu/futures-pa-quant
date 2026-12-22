@@ -240,3 +240,15 @@ def insert_practice(row: dict, kind: str = "llm") -> None:
 def query(sql: str, params: tuple = ()) -> list[dict]:
     with db() as conn:
         return [dict(r) for r in conn.execute(sql, params).fetchall()]
+
+
+def append_funnel(rec: dict) -> None:
+    """前向漏斗台账（只追加，不改策略）：每层通过/否决都带唯一 reject_reason。"""
+    import json as _json
+    from .settings import STATE_DIR as _SD
+
+    try:
+        with open(_SD / "funnel_log.jsonl", "a", encoding="utf-8") as out:
+            out.write(_json.dumps(rec, ensure_ascii=False) + "\n")
+    except OSError:
+        pass

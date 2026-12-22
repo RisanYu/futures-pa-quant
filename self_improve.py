@@ -45,6 +45,7 @@ SUITES = [
     ("vol_regime", [PYTHON, "-u", "-X", "utf8", "tests/test_vol_regime.py"]),
     ("pa_decision", [PYTHON, "-u", "-X", "utf8", "tests/test_pa_decision.py"]),
     ("pa_reversal", [PYTHON, "-u", "-X", "utf8", "tests/test_pa_reversal.py"]),
+    ("alpha_diagnostic", [PYTHON, "-u", "-X", "utf8", "alpha_diagnostic.py", "--days", "30"]),
     ("audit", [PYTHON, "-u", "-X", "utf8", "decision_audit.py"]),
     ("loss_review", [PYTHON, "-u", "-X", "utf8", "loss_review.py"]),
     ("loss_review_test", [PYTHON, "-u", "-X", "utf8", "tests/test_loss_review.py"]),

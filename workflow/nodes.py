@@ -482,6 +482,8 @@ def _screen(state: WorkflowState, direction: str) -> list[dict]:
         daily_src = decision.get("source") in ("tail", "reentry", "baseline", "factor")
         max_age = 20 if ("盘中" in (state.get("pa_mode") or "") and not daily_src) else 60 * 26
         if age_min is not None and age_min > max_age:
+            store.append_funnel({"ts": datetime.now().isoformat(timespec="seconds"), "code": code, "stage": "screen", "passed": False,
+                                 "reason": "signal_stale", "source": decision.get("source"), "age_min": round(age_min, 1)})
             continue
         sign = 1 if direction == "long" else -1
         limit_px = decision.get("entry_price") if decision.get("order_type") in ("限价单", "突破单") else None
@@ -969,6 +971,8 @@ def _execute_locked(state: WorkflowState) -> dict:
         if target != 0 and current == 0 and not vol_ok:
             orders.append({"品种": name, "动作": "拒绝", "目标手数": target,
                            "原因": "高波动状态过滤：截面平均ATR%高于近60日80分位，暂停新开仓"})
+            store.append_funnel({"ts": datetime.now().isoformat(timespec="seconds"), "code": code, "stage": "execute", "passed": False,
+                                 "reason": "vol_regime"})
             continue
         if target == 0:
             stop = target_price = None
@@ -1012,6 +1016,8 @@ def _execute_locked(state: WorkflowState) -> dict:
                 note = (note + "｜无杠杆") if note else "无杠杆"
             if reason:
                 orders.append({"品种": name, "动作": "拒绝", "目标手数": target, "原因": reason})
+                store.append_funnel({"ts": datetime.now().isoformat(timespec="seconds"), "code": code, "stage": "execute", "passed": False,
+                                     "reason": "risk_reject", "detail": (reason or "")[:80]})
                 if current == 0:
                     continue
                 target, stop, target_price = 0, None, None
@@ -1032,6 +1038,13 @@ def _execute_locked(state: WorkflowState) -> dict:
             }
         )
 
+    # 候选在经理层静默消失(无 target 无 pending)→ 记 manager_omission
+    if not halt:
+        cand_names = {c.get("品种") for grp in ("long_candidates", "short_candidates") for c in (state.get(grp) or [])}
+        acted_names = {NAMES[it["code"]] for it in wanted.values() if it.get("lots")} | {NAMES[p["code"]] for p in (state.get("plan", {}).get("pending") or [])}
+        for nm in cand_names - acted_names:
+            store.append_funnel({"ts": datetime.now().isoformat(timespec="seconds"), "name": nm, "stage": "manager", "passed": False,
+                                 "reason": "manager_omission"})
     now = datetime.now()
     if not halt:
         # 合并保留未过期/未触发的旧条件单，避免每轮覆盖把等待中的挂单抹掉
