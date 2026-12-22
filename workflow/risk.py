@@ -124,8 +124,10 @@ def choose_leverage(source, rollout_rec, requested, equity: float, margin_room: 
     记分卡惩罚/rollout放弃/经理请求 只可往下调。LLM置信度不再参与。"""
     cap = leverage_cap()
     tier = 1.0
-    if source in ("tail", "reentry") and bonus > 0 and equity >= NO_LEV_BELOW_EQUITY:
-        tier = min(cap, 2.0)
+    # 激进档(人工要求2026-12-22, 5000本金也要用期货杠杆): 证据源且未被记分卡惩罚→给满名义杠杆上限(10x)，
+    # 实际手数仍由风险预算(20%)/保证金(储备10%)/名义墙取min；惩罚/放弃/经理请求只可下调。
+    if source in ("tail", "reentry", "baseline", "factor") and bonus >= 0:
+        tier = cap
     if bonus < 0:
         tier = 1.0
     if rollout_rec == "放弃":

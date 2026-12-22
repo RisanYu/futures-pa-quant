@@ -1,4 +1,4 @@
-"""杠杆确定性梯子（与LLM置信度解耦）：本金线+证据源+记分卡+现金余量；请求/惩罚/放弃只可下调。"""
+"""杠杆梯子(激进档2026-12-22)：证据源且非惩罚→满名义杠杆上限10x；惩罚/放弃/请求只可下调。"""
 from __future__ import annotations
 
 import sys
@@ -22,15 +22,14 @@ def L(source="tail", rec=None, req=None, equity=5502, margin_room=4000, price=86
 
 
 def main():
-    check("小本金一律无杠杆(即使记分卡奖励)", L(equity=5502, bonus=1) == 1.0, L(equity=5502, bonus=1))
-    check("1万+证据源+奖励→2倍", L(equity=20000, margin_room=15000, bonus=1) == 2.0, L(equity=20000, margin_room=15000, bonus=1))
-    check("1万+证据源但无奖励→无杠杆", L(equity=20000, margin_room=15000, bonus=0) == 1.0)
-    check("非证据源(pa)即使奖励→无杠杆", L(source="pa", equity=20000, margin_room=15000, bonus=1) == 1.0)
-    check("记分卡惩罚→无杠杆", L(equity=20000, margin_room=15000, bonus=-1) == 1.0)
-    check("rollout放弃→无杠杆", L(rec="放弃", equity=20000, margin_room=15000, bonus=1) == 1.0)
-    check("现金紧→无杠杆", L(equity=20000, margin_room=1000, bonus=1) == 1.0)
-    check("经理请求只可下调", L(req=1, equity=20000, margin_room=15000, bonus=1) == 1.0)
-    check("经理请求不可上调", L(req=5, equity=20000, margin_room=15000, bonus=1) == 2.0)
+    check("小本金+证据源→满名义杠杆上限10x", L(equity=5502) == 10.0, L(equity=5502))
+    check("factor源同样放行", L(source="factor", equity=5502) == 10.0)
+    check("非证据源(pa)→无杠杆", L(source="pa", equity=5502) == 1.0)
+    check("记分卡惩罚→无杠杆", L(bonus=-1) == 1.0)
+    check("rollout放弃→无杠杆", L(rec="放弃") == 1.0)
+    check("现金紧→无杠杆", L(margin_room=500) == 1.0)
+    check("经理请求只可下调(求1→1)", L(req=1) == 1.0)
+    check("经理请求5→封顶5不超上限", L(req=5) == 5.0)
     failed = [n for n, ok in RESULTS if not ok]
     print(f"\n{len(RESULTS) - len(failed)}/{len(RESULTS)} 通过")
     if failed:
