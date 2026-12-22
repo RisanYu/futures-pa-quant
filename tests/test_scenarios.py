@@ -50,10 +50,15 @@ def case_limit_locked():
 
 
 def case_floor_liquidation():
-    b = new_broker(cash=floor_equity() - 100)  # 权益低于当前保本线（随本金棘轮上移）
-    b.order("fg", 1, 860.0, 843.0, 894.0, "开多")
-    events = enforce_caps(b, {"fg": 850.0})
-    check("触保本线强制清仓", b.position("fg") is None and bool(events), f"events={len(events)}")
+    from unittest import mock
+
+    import workflow.settings as S
+
+    with mock.patch.object(S, "SIM_FLOOR_ENABLED", True):  # 无保本线开关关闭时该用例不适用
+        b = new_broker(cash=3500 - 100)  # 权益低于固定下限保本线
+        b.order("fg", 1, 860.0, 843.0, 894.0, "开多")
+        events = enforce_caps(b, {"fg": 850.0})
+        check("触保本线强制清仓", b.position("fg") is None and bool(events), f"events={len(events)}")
 
 
 def case_gate_on_scenarios():

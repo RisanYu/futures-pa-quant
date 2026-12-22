@@ -53,6 +53,7 @@ CASH_RESERVE_PCT = 0.20
 PHASE_B_EQUITY = 20000.0
 PHASE_B_LEVERAGE = 2.0
 PHASE_B_RISK_PCT = 0.02
+SIM_FLOOR_ENABLED = False                        # 模拟保本线总开关：False=去棘轮(人工批准2026-12-21"撑死胆大"版)，5000整全部承担风险；改回True即恢复棘轮
 SIM_FLOOR_PCT = 0.30                             # 模拟保本线容忍比例：保本线=滚存本金×(1-该比例)，只升不降（人工批准2026-12-18：30%；2%会被单笔正常止损触线停摆）
 GAP_DYNAMIC_GUARD = True                         # 动态缺口闸(人工批准2026-12-20)：缓冲>=最坏跌停缺口损失才许留隔夜，取代一刀切仅日内
 STOP_COOLDOWN_DAYS = 3                           # 止损后冷却(训练结论2026-12-20)：立即再进场均-105.9 vs 首笔+84.6；冷却内仅回踩再入场源可进

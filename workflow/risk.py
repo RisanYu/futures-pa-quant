@@ -52,7 +52,11 @@ def risk_pct() -> float:
 
 
 def floor_equity() -> float:
-    """保本线随滚存本金成正比上移（本金=上日收盘权益，利润滚入），只升不降，永不低于 PRINCIPAL_FLOOR。"""
+    """保本线：开关关闭=无保本线(0)；开启时随滚存本金成正比上移，只升不降，永不低于 PRINCIPAL_FLOOR。"""
+    from .settings import SIM_FLOOR_ENABLED
+
+    if not SIM_FLOOR_ENABLED:
+        return 0.0
     st = _principal_state()
     principal = float(st.get("principal", PRINCIPAL))
     ratchet = float(st.get("floor_ratchet", PRINCIPAL_FLOOR))
