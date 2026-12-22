@@ -83,10 +83,10 @@ PER_TRADE_RISK_CAP_PCT = 0.12
 LIVE_PER_TRADE_RISK_CAP_PCT = 0.12
 REENTRY_ENABLED = True      # 止损后趋势未坏+回踩MA20再入场（离线 e=0.281）
 # 持仓管理（B8，锁定常量）：默认OFF，离线配对≥30对证明有效后人工 promote（单向）
-POSITION_MGMT_ENABLED = False
+POSITION_MGMT_ENABLED = True   # 盈利保护(人工要求2026-12-22): 浮盈≥1R后2×D1ATR追踪止损, 离线E5胜率29→38%且≤1万几何更高
 TIME_EXIT_BARS = 0          # 0=暂停：日线信号与2h时间止损周期错配会砍赢家；待盘中信号源证明后启用8
 TRAIL_TRIGGER_R = 1.0       # 浮盈达1×初始风险后启动移动止损
-TRAIL_ATR_MULT = 1.5        # 移动止损跟在价格后1.5×ATR，且不低于保本+2tick
+TRAIL_ATR_MULT = 2.0        # 追踪距离2×D1 ATR（E5实验最优；1.5或加保本底均更差）
 # 最大滑点容忍跳数：超过即撤单重挂/放弃，防盘口深度不足吞噬本金
 MAX_SLIPPAGE_TICKS = 2
 # 实盘柜台→本地强制同步间隔秒数（一切以 CTP 柜台为准）

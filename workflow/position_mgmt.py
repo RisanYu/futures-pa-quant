@@ -65,10 +65,19 @@ def manage(pos, price: float, now_ts: float) -> tuple[float | None, str | None]:
     unreal = sign * (price - pos.open_price) * inst.multiplier * pos.volume
     if risk <= 0 or unreal < TRAIL_TRIGGER_R * risk:
         return None, None
-    a = atr(pos.symbol)
+    tick = inst.price_tick
+    if pos.take_profit is None:
+        # 尾巴单：2×D1 ATR纯追踪（E5最优；不加保本底，也不要用15m ATR），只上移
+        a = atr(pos.symbol, "D1")
+        if a is None:
+            return None, None
+        trail = price - sign * TRAIL_ATR_MULT * a
+        if sign * (trail - pos.stop_loss) > 0:
+            return round(trail / tick) * tick, None
+        return None, None
+    a = atr(pos.symbol, "15")
     if a is None:
         return None, None
-    tick = inst.price_tick
     trail = price - sign * TRAIL_ATR_MULT * a
     breakeven = pos.open_price + sign * 2 * tick
     candidate = max(trail, breakeven) if sign > 0 else min(trail, breakeven)
