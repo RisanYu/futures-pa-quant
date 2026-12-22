@@ -59,6 +59,7 @@ GAP_DYNAMIC_GUARD = True                         # 动态缺口闸(人工批准2
 STOP_COOLDOWN_DAYS = 3                           # 止损后冷却(训练结论2026-12-20)：立即再进场均-105.9 vs 首笔+84.6；冷却内仅回踩再入场源可进
 FACTOR_SOURCE_ENABLED = True                      # 因子独立信号源(人工批准2026-12-22): OOS段9通过品种|pos|>=0.3 均+76.5 t2.03 频率2.4倍
 FACTOR_ENTRY_THRESHOLD = 0.3                       # 因子入场阈值(tanh仓位绝对值)
+PA_DECISION_MIN_CONF = 60                         # PA决策层最低置信(人工批准2026-12-22回升): 近周可交易PA信号置信中位62, 低于60仍走规则源兜底
 # 杠杆确定性梯子：本金低于该线一律无杠杆；≥该线+证据源+记分卡奖励+现金余量才到2倍（2026-12-18与LLM置信度解耦）
 NO_LEV_BELOW_EQUITY = 10000.0
 # 手数硬上限，实际手数由风险预算、杠杆和保证金共同决定
@@ -99,13 +100,13 @@ DAILY_LOSS_LIMIT_PCT = 0.10
 PA_ANALYSIS_BARS = 100
 PA_WORKERS = 4
 # 盘中运行：只分析少数品种，用 15 分钟 K 线，间隔可调
-INTRADAY_PA_SYMBOLS = 4
+INTRADAY_PA_SYMBOLS = 6                          # 时效加档(人工要求2026-12-22): 每轮分析4→6品种
 INTRADAY_BARS = 60
 INTRADAY_PERIOD = "15"
 # rollout 路径数：盘中缩减省算力，夜间/收盘用全量深度推演
 ROLLOUT_PATHS_INTRADAY = 300
 ROLLOUT_PATHS_DAILY = 1000
-SESSION_INTERVAL_MIN = 10
+SESSION_INTERVAL_MIN = 5                         # 时效加档(人工要求2026-12-22 PA快决策): 盘中周期10→5分钟
 # 盘中快速触发：品种自上一轮价格急变超过该比例时，不等满10分钟即插队一轮
 FAST_TRIGGER_PCT = 0.008
 FAST_CHECK_SECONDS = 30

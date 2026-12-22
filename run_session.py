@@ -116,7 +116,9 @@ def _had_action() -> bool:
 
 def governor(streak: int, snap: dict) -> tuple[str, int, float]:
     """节流已取消(人工批准2026-12-19 token不省)：每轮都跑、固定间隔与品种数。保留签名兼容。"""
-    return "run", 4, SESSION_INTERVAL_MIN
+    from workflow.settings import INTRADAY_PA_SYMBOLS
+
+    return "run", INTRADAY_PA_SYMBOLS, SESSION_INTERVAL_MIN
 
 
 def main() -> None:

@@ -45,10 +45,12 @@ def build(run_replay: bool = True) -> dict:
     role_rec = ablation.llm_role_recommendation()
     role_path = STATE_DIR / "llm_role.json"
     try:
-        prev_role = json.loads(role_path.read_text(encoding="utf-8")).get("role")
+        _role_raw = json.loads(role_path.read_text(encoding="utf-8"))
+        prev_role = _role_raw.get("role")
+        human_override = bool(_role_raw.get("human"))
     except (OSError, json.JSONDecodeError):
-        prev_role = None
-    if role_rec["role"] == "explanation" and prev_role != "explanation":
+        prev_role, human_override = None, False
+    if role_rec["role"] == "explanation" and prev_role != "explanation" and not human_override:
         # 单向：自动只降级不回升；回升走 llm_role.py --promote（人工）
         role_path.write_text(json.dumps(role_rec, ensure_ascii=False), encoding="utf-8")
         ablation._audit("demote", "auto(ablation)", prev_role, "explanation", role_rec["reason"],

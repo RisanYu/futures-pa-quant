@@ -225,6 +225,19 @@ def make_alpha_node(train_steps: int | None):
 
 
 
+
+def _pa_overrides(pa: dict, role: str) -> dict | None:
+    """PA决策层判定(人工批准2026-12-22回升): 非解释层+可交易方向+置信≥阈值→PA优先出候选。"""
+    from .settings import PA_DECISION_MIN_CONF
+
+    pa_dir = pa.get("direction")
+    if (role != "explanation" and not pa.get("error") and pa_dir in ("long", "short")
+            and pa.get("order_type") in ORDER_TYPES and float(pa.get("trade_confidence") or 0) >= PA_DECISION_MIN_CONF):
+        return {"direction": pa_dir, "order_type": pa["order_type"], "stop": pa.get("stop_loss"),
+                "target": pa.get("take_profit"),
+                "reason": f"PA决策(置信{pa.get('trade_confidence')}):{(pa.get('reasoning') or '')[:80]}"}
+    return None
+
 def _factor_decision(code: str, signals: dict) -> dict | None:
     """因子独立信号源(人工批准2026-12-22): 仅OOS通过的品种、|pos|>=阈值，方向=因子方向，无目标尾巴式出场。"""
     from .settings import FACTOR_ENTRY_THRESHOLD, FACTOR_SOURCE_ENABLED
@@ -398,40 +411,39 @@ def _screen(state: WorkflowState, direction: str) -> list[dict]:
         pa = decisions.get(code, {})
         from . import ablation
 
-        if ablation.effective_role() == "explanation":
-            # LLM 仅解释层：候选来自规则信号源，PA 结论只作解释附件
-            # 尾巴/再入场为日线级信号：盘中时段也执行（时效26h），不再因20分钟时效过期而错过
-            b = ablation.baseline_tail(code, _read(code))
-            src = "tail"
-            if b.get("direction") and ablation.stop_cooldown_active(code, broker.fills, datetime.now().timestamp()):
-                # 止损冷却期：tail 不立即再进场，仅回踩再入场源可进（churn 实测负贡献）
-                r = ablation.reentry_signal(code, _read(code), equity)
-                if r:
-                    b, src = r, "reentry"
-                else:
-                    b = {"direction": None, "order_type": "不下单", "reason": "止损冷却期"}
-            if not b.get("direction"):
-                r = ablation.reentry_signal(code, _read(code), equity)
-                if r:
-                    b, src = r, "reentry"
-            if not b.get("direction") and "盘中" in (state.get("pa_mode") or ""):
-                b, src = ablation.baseline_decision(code, _read(code)), "baseline"
-            if not b.get("direction"):
-                fb = _factor_decision(code, signals)
-                if fb:
-                    b, src = fb, "factor"
-            decision = {
-                **pa,
-                "direction": b["direction"],
-                "order_type": b["order_type"],
-                "stop_loss": b.get("stop"),
-                "take_profit": b.get("target"),
-                "trade_confidence": pa.get("trade_confidence"),
-                "source": src,
-                "reasoning": f"基线:{b['reason']}｜LLM解释:{pa.get('reasoning') or ''}",
-            }
-        else:
-            decision = pa
+        # 规则源始终计算(兜底)；PA 处于非解释层时优先作为决策源(人工批准2026-12-22回升，混合结构)
+        b = ablation.baseline_tail(code, _read(code))
+        src = "tail"
+        if b.get("direction") and ablation.stop_cooldown_active(code, broker.fills, datetime.now().timestamp()):
+            # 止损冷却期：tail 不立即再进场，仅回踩再入场源可进（churn 实测负贡献）
+            r = ablation.reentry_signal(code, _read(code), equity)
+            if r:
+                b, src = r, "reentry"
+            else:
+                b = {"direction": None, "order_type": "不下单", "reason": "止损冷却期"}
+        if not b.get("direction"):
+            r = ablation.reentry_signal(code, _read(code), equity)
+            if r:
+                b, src = r, "reentry"
+        if not b.get("direction") and "盘中" in (state.get("pa_mode") or ""):
+            b, src = ablation.baseline_decision(code, _read(code)), "baseline"
+        if not b.get("direction"):
+            fb = _factor_decision(code, signals)
+            if fb:
+                b, src = fb, "factor"
+        pa_ov = _pa_overrides(pa, ablation.effective_role())
+        if pa_ov:
+            b, src = pa_ov, "pa"
+        decision = {
+            **pa,
+            "direction": b.get("direction"),
+            "order_type": b.get("order_type"),
+            "stop_loss": b.get("stop"),
+            "take_profit": b.get("target"),
+            "trade_confidence": pa.get("trade_confidence"),
+            "source": src,
+            "reasoning": f"{'PA决策' if src == 'pa' else '基线'}:{b.get('reason')}｜LLM解释:{pa.get('reasoning') or ''}",
+        }
         signal = signals.get(code, {})
         if decision.get("error"):
             continue

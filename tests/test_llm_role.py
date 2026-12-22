@@ -44,7 +44,7 @@ def main():
         role_path.write_text(json.dumps({"role": "signal"}), encoding="utf-8")
         with mock.patch.object(ablation, "baseline_decision", return_value=fake_base):
             cands = nodes._screen(state, "long")
-        check("signal: PA观望无候选", not cands, f"n={len(cands)}")
+        check("signal(混合): PA观望时规则源兜底仍出候选", bool(cands), f"n={len(cands)}")
         # 单向棘轮：已降级后即使 edge>0 也不自动回升
         role_path.write_text(json.dumps({"role": "explanation"}), encoding="utf-8")
         with mock.patch.object(ablation, "edge_stats", return_value={"配对场景数": 40, "平均edge": 5.0,

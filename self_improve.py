@@ -43,6 +43,7 @@ SUITES = [
     ("rollover", [PYTHON, "-u", "-X", "utf8", "tests/test_rollover.py"]),
     ("factor_source", [PYTHON, "-u", "-X", "utf8", "tests/test_factor_source.py"]),
     ("vol_regime", [PYTHON, "-u", "-X", "utf8", "tests/test_vol_regime.py"]),
+    ("pa_decision", [PYTHON, "-u", "-X", "utf8", "tests/test_pa_decision.py"]),
     ("audit", [PYTHON, "-u", "-X", "utf8", "decision_audit.py"]),
     ("loss_review", [PYTHON, "-u", "-X", "utf8", "loss_review.py"]),
     ("loss_review_test", [PYTHON, "-u", "-X", "utf8", "tests/test_loss_review.py"]),

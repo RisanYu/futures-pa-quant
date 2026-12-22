@@ -7,7 +7,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import run_session as rs
-from workflow.settings import SESSION_INTERVAL_MIN
+from workflow.settings import INTRADAY_PA_SYMBOLS, SESSION_INTERVAL_MIN
 
 RESULTS = []
 
@@ -21,7 +21,7 @@ def main():
     for streak in (0, 2, 3, 6, 12):
         for snap in ({"fg": 860.0}, {"fg": 800.0}, {}):
             mode, pa, iv = rs.governor(streak, snap)
-            check(f"streak{streak} snap{len(snap)}→run固定档", mode == "run" and pa == 4 and iv == SESSION_INTERVAL_MIN, f"{mode}/{pa}/{iv}")
+            check(f"streak{streak} snap{len(snap)}→run固定档", mode == "run" and pa == INTRADAY_PA_SYMBOLS and iv == SESSION_INTERVAL_MIN, f"{mode}/{pa}/{iv}")
     failed = [n for n, ok in RESULTS if not ok]
     print(f"\n{len(RESULTS) - len(failed)}/{len(RESULTS)} 通过")
     if failed:

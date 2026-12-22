@@ -244,7 +244,7 @@ def human_promote(by: str, reason: str) -> dict:
     prev = effective_role()
     rec = llm_role_recommendation()
     path = STATE_DIR / "llm_role.json"
-    path.write_text(_json.dumps({**rec, "role": "signal", "by": by, "reason": reason}, ensure_ascii=False), encoding="utf-8")
+    path.write_text(_json.dumps({**rec, "role": "signal", "human": True, "by": by, "reason": reason}, ensure_ascii=False), encoding="utf-8")
     _audit("promote", by, prev, "signal", reason, {"pairs": rec["配对场景数"], "edge": rec["平均edge"]})
     return {"role": "signal", "from": prev, "by": by}
 
