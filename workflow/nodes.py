@@ -238,6 +238,29 @@ def _pa_overrides(pa: dict, role: str) -> dict | None:
                 "reason": f"PA决策(置信{pa.get('trade_confidence')}):{(pa.get('reasoning') or '')[:80]}"}
     return None
 
+
+def _pa_flip(state: dict, code: str, current: int, vol_ok: bool, halt: bool, price: float) -> dict | None:
+    """PA反向反手判定(人工要求2026-12-22): 持仓遇PA高置信反向候选(过全部门槛)→反手目标，不等经理。"""
+    if current == 0 or not vol_ok or halt:
+        return None
+    from .settings import PA_DECISION_MIN_CONF, PA_REVERSAL_ENABLED
+
+    if not PA_REVERSAL_ENABLED:
+        return None
+    opp_sign = 1 if current < 0 else -1
+    pool = state.get("long_candidates" if opp_sign > 0 else "short_candidates") or []
+    for fc in pool:
+        if (CODES.get(fc.get("品种")) == code and fc.get("信号源") == "pa"
+                and float(fc.get("分析师交易信心") or 0) >= PA_DECISION_MIN_CONF
+                and (fc.get("风控可开手数") or 0) >= 1 and fc.get("摩擦门槛") == "通过"
+                and not (isinstance(fc.get("入场精修"), dict) and fc["入场精修"].get("拒绝"))):
+            fstop = fc.get("分析师止损价")
+            if fstop is not None and opp_sign * (price - float(fstop)) <= 0:
+                fstop = None
+            return {"code": code, "lots": opp_sign, "stop_loss": fstop, "take_profit": fc.get("分析师止盈价"), "leverage": 1,
+                    "reason": f"PA反向反手(置信{fc.get('分析师交易信心')}):{(fc.get('分析师理由') or '')[:60]}"}
+    return None
+
 def _factor_decision(code: str, signals: dict) -> dict | None:
     """因子独立信号源(人工批准2026-12-22): 仅OOS通过的品种、|pos|>=阈值，方向=因子方向，无目标尾巴式出场。"""
     from .settings import FACTOR_ENTRY_THRESHOLD, FACTOR_SOURCE_ENABLED
@@ -922,6 +945,10 @@ def _execute_locked(state: WorkflowState) -> dict:
         target = item["lots"] if item else 0
         current = _signed_lots(broker, code)
         price = prices[code]
+        flip_item = _pa_flip(state, code, current, vol_ok, halt, price)
+        if flip_item is not None:
+            item = flip_item
+            target = flip_item["lots"]
         if item is None and current != 0:
             pos = next((p for p in broker.positions if p.symbol == code), None)
             orders.append(
