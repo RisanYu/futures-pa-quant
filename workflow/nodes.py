@@ -706,7 +706,7 @@ def portfolio(state: WorkflowState) -> dict:
             "名义市值上限": round(broker.equity(prices) * leverage_cap(), 2),
             "记分卡": _scorecard_summary(),
             "无杠杆线": NO_LEV_BELOW_EQUITY,
-            "杠杆说明": "激进档(2026-12-22): 证据源(tail/reentry/factor)且未被记分卡惩罚可用满名义杠杆上限10x；实际手数由风险预算20%/保证金(储备10%)/名义墙取min；惩罚与经理请求只可下调；LLM置信度不参与",
+            "杠杆说明": f"标准档(2026-12-22回滚): 本金低于 {NO_LEV_BELOW_EQUITY:.0f} 元一律无杠杆；≥该线且证据源+记分卡奖励+现金余量够才到2倍；惩罚与经理请求只可下调；LLM置信度不参与",
             "当前名义市值": round(notional_value(broker, prices), 2),
         },
         "当前持仓": positions,

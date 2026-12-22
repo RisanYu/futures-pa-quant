@@ -29,7 +29,9 @@ def main():
     with patch.object(risk, "PRINCIPAL_PATH", tmp / "p.json"), \
          patch.object(parallel, "LIVE_PRINCIPAL_PATH", tmp / "lp.json"):
         risk.roll_principal("2026-12-18", 4800.0)
-        check("开关关闭(去棘轮)→保本线为0", risk.floor_equity() == 0.0)
+        check("标准档默认开启→亏损不低于固定下限3500", risk.floor_equity() == 3500.0)
+        with patch.object(S, "SIM_FLOOR_ENABLED", False):
+            check("手动关开关→保本线0", risk.floor_equity() == 0.0)
         with patch.object(S, "SIM_FLOOR_ENABLED", True), patch.object(risk, "PRINCIPAL_PATH", tmp / "p2.json"):
             risk.roll_principal("2026-12-18", 4800.0)
             check("开启时亏损不低于固定下限3500", risk.floor_equity() == 3500.0)
@@ -41,7 +43,7 @@ def main():
             check("回撤日保本线不下移", abs(risk.floor_equity() - 5600.0) < 0.01)
             risk.roll_principal("2026-12-21", 10000.0)
             check("再盈利保本线继续上移", abs(risk.floor_equity() - 7000.0) < 0.01)
-        check("开关关闭即回到0", risk.floor_equity() == 0.0)
+        check("恢复开启→回到该账户棘轮值3500", risk.floor_equity() == 3500.0)
 
         parallel.roll_live_principal("2026-12-18", 5000.0)
         check("实盘起步保本线4500", parallel.live_floor() == 4500.0)
