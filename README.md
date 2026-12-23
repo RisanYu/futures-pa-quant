@@ -192,3 +192,12 @@ python tests/test_scenarios.py         # 换月跳空+封板 穿过 止损/风�
 - pip 装 llama-cpp-python 报 MAX_PATH：把 sdist 自己解压到短目录（如 `E:\l\lcp`）再 `pip install <该目录> --no-build-isolation`，或开启 Win32 长路径后重装。
 - 本地服务起不来先看 `state/local_llm.log`：`No module named uvicorn` 是 server 依赖没装；`unrecognized arguments --ctx_size` 是启动参数用了旧名（新版为 `--n_ctx` / `--n_threads`）。
 - 端口占用：dashboard 关闭了 allow_reuse_address，重复启动会提示而非双绑。
+
+## 克隆后快速启动（2026-12-22 补充）
+
+1. 安装依赖：`pip install -r requirements.txt`（Python 3.13；纯模拟盘可不装 vnpy/CTP）。
+2. 复制 `examples/.env.example` 为 `.env` 并填入你自己的 `DEEPSEEK_API_KEY`；QQ/通知/实盘配置均见 `examples/*.example.json`（仓库不含任何真实密钥或账户）。
+3. 路径可按需覆盖：环境变量 `QUANT_STORAGE`（数据/大件目录，默认 `F:/量化交易` 不存在时回退仓库根）、`QUANT_PYTHON`（子进程解释器，默认当前解释器）。
+4. 首次拉数据：`python run_data_sync.py --backfill`（公开源：新浪/东财/akshare）。
+5. 跑一轮：`python run_workflow.py --intraday`；守护/调度见 `watchdog.py`/`run_session.py`。
+6. PA 分析依赖的上游 PA_Agent 快照已内置在 `vendor/PA_Agent/`（AGPL-3.0，见其 LICENSE 与 SNAPSHOT_NOTES.md），无需再克隆上游；`AlphaMaster`（因子挖掘仓库）未随库分发，缺失时因子模块自动降级为无信号，不影响主流程运行。

@@ -1,18 +1,22 @@
 from __future__ import annotations
 
 import os
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 # 大件（仓库/数据/检查点）放 F 盘，E 盘只留代码和状态；F 盘不存在时回退到 E
-STORAGE = Path("F:/量化交易")
+STORAGE = Path(os.environ.get("QUANT_STORAGE", "F:/量化交易"))
 if not STORAGE.exists():
     STORAGE = ROOT
 REPOS = STORAGE / "repos"
 SR_REPO = REPOS / "Detect_support_and_resistance_levels"
 ALPHA_REPO = REPOS / "AlphaMaster"
-PA_REPO = REPOS / "PA_Agent"
+# 上游 PA_Agent 仓库：优先外部仓，否则用本仓库内置快照(vendor/PA_Agent)——克隆即可用
+_pa_ext = REPOS / "PA_Agent"
+_pa_vendor = ROOT / "vendor" / "PA_Agent"
+PA_REPO = _pa_ext if _pa_ext.exists() else (_pa_vendor if _pa_vendor.exists() else _pa_ext)
 
 DATA_DIR = STORAGE / "data" / "parquet"
 STATE_DIR = ROOT / "state"
@@ -30,7 +34,7 @@ LIVE_MAX_LOTS_POST_PROOF = 2                   # 门槛全满后放大上限（�
 LIVE_HALT_PATH = STATE_DIR / "live_halt.json"  # 一键停实盘，不影响模拟盘
 
 # 基础解释器带有 GUI 依赖，各子进程用 -X utf8 避免 GBK 控制台解码错误
-PYTHON = r"E:\quant\.venv\Scripts\python.exe"
+PYTHON = os.environ.get("QUANT_PYTHON") or sys.executable  # 克隆后默认用当前解释器
 
 TIMEFRAME = "D1"
 
