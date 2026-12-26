@@ -33,14 +33,22 @@ def limit_pct(code: str) -> float:
     return float(os.environ.get(f"QUANT_LIMIT_PCT_{code}", LIMIT_PCT.get(code, 0.06)))
 
 
+def _prev_trading_day(day: datetime):
+    """day 之前最近的交易日（最多回看 4 天，覆盖周末与单日假期）。"""
+    for i in range(1, 5):
+        prev = day - timedelta(days=i)
+        if is_trading_day(prev.date()):
+            return prev
+    return None
+
+
 def sessions_for(code: str, day: datetime) -> list[tuple[datetime, datetime]]:
     """该交易日的全部交易区间：昨夜盘（归属今日）+ 今日日盘小节。"""
     out = []
     night = NIGHT_SESSION.get(code)
     if night:
-        prev = day - timedelta(days=1)
-        # 夜盘只在"前一日是交易日或周五/节前"开启；近似用前一自然日非周末判断
-        if prev.weekday() < 5 or is_trading_day(prev.date()):
+        prev = _prev_trading_day(day)
+        if prev is not None:
             out.append((datetime.combine(prev.date(), night[0]), datetime.combine(prev.date(), night[1])))
     for s, e in DAY_SESSIONS:
         out.append((datetime.combine(day.date(), s), datetime.combine(day.date(), e)))
@@ -49,7 +57,7 @@ def sessions_for(code: str, day: datetime) -> list[tuple[datetime, datetime]]:
 
 def _own_night(code: str, day: datetime):
     n = NIGHT_SESSION.get(code)
-    if n and (is_trading_day(day.date()) or day.weekday() == 4):
+    if n and is_trading_day(day.date()):
         return (datetime.combine(day.date(), n[0]), datetime.combine(day.date(), n[1]))
     return None
 

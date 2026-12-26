@@ -200,4 +200,6 @@ python tests/test_scenarios.py         # 换月跳空+封板 穿过 止损/风�
 3. 路径可按需覆盖：环境变量 `QUANT_STORAGE`（数据/大件目录，默认 `F:/量化交易` 不存在时回退仓库根）、`QUANT_PYTHON`（子进程解释器，默认当前解释器）。
 4. 首次拉数据：`python run_data_sync.py --backfill`（公开源：新浪/东财/akshare）。
 5. 跑一轮：`python run_workflow.py --intraday`；守护/调度见 `watchdog.py`/`run_session.py`。
-6. PA 分析依赖的上游 PA_Agent 快照已内置在 `vendor/PA_Agent/`（AGPL-3.0，见其 LICENSE 与 SNAPSHOT_NOTES.md），无需再克隆上游；`AlphaMaster`（因子挖掘仓库）未随库分发，缺失时因子模块自动降级为无信号，不影响主流程运行。
+6. PA 分析依赖的上游 PA_Agent 快照已内置在 `vendor/PA_Agent/`（AGPL-3.0，见其 LICENSE 与 SNAPSHOT_NOTES.md），无需再克隆上游；`AlphaMaster`（因子挖掘）与 `Detect_support_and_resistance_levels`（支撑阻力）两个外部仓库未随库分发，缺失时分别自动降级为「因子无信号」与「结构位为空」，不阻塞其余流程（会打印 WARN）。
+7. **夜盘**：合约支持 21:00–23:00 夜盘（m/rm/ma/ta/fg/sa/v/rb/sr 有夜盘；c/cs/ur 无夜盘，不参与夜盘）。常驻请用 `python run_session.py --night`（日盘+夜盘轮询）配 `python run_guardian.py`（独立风控守护，日盘+夜盘均在岗，每 3 秒检查止损/移动止损/缺口保护）；数据同步常驻 `python run_data_sync.py` 也含夜盘。
+8. 可选暂停 LLM：在 `state/llm_paused.json` 写入任意说明内容即暂停全部 LLM 轮询/夜间练习（只留规则守护），删掉该文件恢复。

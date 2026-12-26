@@ -118,8 +118,13 @@ def sr_scan(state: WorkflowState) -> dict:
 
     if str(SR_REPO) not in sys.path:
         sys.path.insert(0, str(SR_REPO))
-    from src.local_data_loader import load_kline
-    from src.sr_engine import SREngine
+    try:
+        from src.local_data_loader import load_kline
+        from src.sr_engine import SREngine
+    except Exception as exc:  # noqa: BLE001
+        # 支撑阻力(SR)外部仓库未随库分发（同 AlphaMaster）：缺失时降级为空结构位，不阻塞其余流程
+        print(f"[WARN] 支撑阻力模块不可用（缺少外部仓库 {SR_REPO}）：{type(exc).__name__}: {exc}；本轮结构位为空", flush=True)
+        return {"levels": {}, "levels_intraday": {}}
 
     engine = SREngine(n_zones=6)
 

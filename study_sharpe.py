@@ -171,7 +171,12 @@ def run_variant(data, pre, maxk, use_factor, factor_pass_only, vol_filter, inv_v
     sharpe = rets.mean() / rets.std(ddof=1) * np.sqrt(244) if rets.std(ddof=1) > 0 else 0
     dd = float(((np.maximum.accumulate(eq) - eq) / np.maximum.accumulate(eq)).max())
     tr = np.array(trades) if trades else np.array([0.0])
-    return {"trades": len(trades), "win%": round(float((tr > 0).mean() * 100), 1), "final": round(float(eq[-1]), 0),
+    import math
+    da = float(rets.mean()) * 100 if len(rets) else 0.0
+    dg = (float(np.exp(np.log1p(rets).mean())) - 1) * 100 if len(rets) and (1 + rets).min() > 0 else None
+    return {"trades": len(trades), "win%": round(float((tr > 0).mean() * 100), 1),
+            "daily_arith%": round(da, 3), "daily_geo%": round(dg, 3) if dg is not None else None,
+            "daily_sd%": round(float(rets.std(ddof=1)) * 100, 2) if len(rets) else 0.0, "final": round(float(eq[-1]), 0),
             "cagr%": round(cagr * 100, 1) if cagr is not None else None, "sharpe": round(float(sharpe), 2),
             "maxDD%": round(dd * 100, 1), "mean_trade": round(float(tr.mean()), 1)}
 

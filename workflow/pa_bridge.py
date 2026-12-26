@@ -242,6 +242,16 @@ def _load_last(code: str, timeframe: str):
         return None, None
 
 
+def _reused_decision(code: str, name: str, prev, prev_ts: int) -> PADecision:
+    """无新K线时复用上轮结论：本轮没有发生 API 调用，usage 必须清零，否则账本会重复计费。"""
+    reused = _decision_from_record(code, name, prev)
+    reused.mode = "reuse"
+    reused.analyzed_at = datetime.now().isoformat(timespec="seconds")
+    reused.bar_ts = int(prev_ts // 1000)
+    reused.usage = {}
+    return reused
+
+
 def _decision_from_record(code: str, name: str, record, error: str | None = None) -> PADecision:
     decision = ((record.stage2_decision or {}).get("decision") or {}) if record.stage2_decision else {}
     exception = record.exception
@@ -312,11 +322,7 @@ def analyze_many(llm, frames: dict[str, object], names: dict[str, str], timefram
                 if prev is not None and prev_ts:
                     newer = [b for b in bars if b.ts_open > prev_ts]
                     if not newer:
-                        reused = _decision_from_record(code, names[code], prev)
-                        reused.mode = "reuse"
-                        reused.analyzed_at = datetime.now().isoformat(timespec="seconds")
-                        reused.bar_ts = int(prev_ts // 1000)
-                        return reused
+                        return _reused_decision(code, names[code], prev, prev_ts)
                     interval = bars[0].ts_open - bars[1].ts_open if len(bars) > 1 else 0
                     contiguous = interval > 0 and newer[-1].ts_open == prev_ts + interval
                     if len(newer) <= MAX_INCREMENTAL_BARS and contiguous:

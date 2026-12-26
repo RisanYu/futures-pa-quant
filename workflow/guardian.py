@@ -8,7 +8,7 @@ from datetime import datetime, time as clock
 from . import market_data as md, memory, notify, entry_plan, position_mgmt
 from . import contracts as _contracts
 from .broker import account_lock
-from .risk import enforce_caps, floor_equity, gap_unsafe, make_broker, position_limits, rejection_reason, stop_and_target
+from .risk import enforce_caps, floor_equity, gap_unsafe, gap_overnight_allowed, make_broker, position_limits, rejection_reason, stop_and_target
 from .settings import (
     CTP_SYNC_INTERVAL,
     DAILY_LOSS_LIMIT_PCT,
@@ -92,7 +92,8 @@ def tick() -> list[dict]:
                 reason = "实时止损"
             elif pos.take_profit is not None and sign * (price - pos.take_profit) >= 0:
                 reason = "实时止盈"
-            elif gap_unsafe(pos.symbol, price, broker.equity(prices)) and _contracts.flat_deadline(datetime.now()):
+            elif gap_unsafe(pos.symbol, price, broker.equity(prices)) and _contracts.flat_deadline(datetime.now()) \
+                    and not gap_overnight_allowed(pos.symbol, price, broker.equity(prices), pos.volume):
                 reason = "隔夜缺口保护强制平"
             elif position_mgmt.tail_exit(pos, datetime.now().timestamp()):
                 reason = "尾巴单40天时间止损"

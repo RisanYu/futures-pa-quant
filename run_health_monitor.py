@@ -14,6 +14,7 @@ from datetime import datetime, time as clock
 from filelock import FileLock, Timeout
 
 import watchdog
+from workflow import llm_pause
 from workflow import market_data as md, notify
 from workflow.calendar import is_trading_day
 from workflow.risk import floor_equity, make_broker
@@ -57,7 +58,8 @@ def checks(now: datetime) -> dict[str, str | None]:
         "QQ推送": ("qq_bot_adapter.py", None),
     }
     if hours:
-        procs["交易时段守护"] = ("run_session.py", None)
+        if not llm_pause.paused():
+            procs["交易时段守护"] = ("run_session.py", None)
         procs["风控守护"] = ("run_guardian.py", None)
     for label, (kw, excl) in procs.items():
         out[f"proc:{label}"] = None if watchdog.running(kw, excl) else f"进程缺失：{label}（看门狗应自动拉起，若持续缺失请检查）"

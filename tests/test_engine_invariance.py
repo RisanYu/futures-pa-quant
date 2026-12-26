@@ -22,7 +22,7 @@ from workflow.broker import Instrument, PaperBroker
 from workflow.risk import BY_CODE
 
 FAILS = []
-FROZEN = {"n": 136, "mean": 310.32, "win": 31.62, "stops": 91, "sum": 42203.5}  # 2026-12-22 换月复权因子随新bar更新后重冻
+FROZEN = {"n": 136, "mean": 245.02, "win": 31.62, "stops": 91, "sum": 33322.2}  # 2026-12-25 raw备份口径重算后重冻
 
 
 def check(name, cond, detail=""):

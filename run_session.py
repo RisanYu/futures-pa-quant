@@ -13,6 +13,7 @@ from datetime import datetime, time as clock, timedelta
 
 from filelock import FileLock, Timeout
 
+from workflow import llm_pause
 from workflow.calendar import is_trading_day
 from workflow.market_data import live_prices as md_live_prices
 from workflow.settings import FAST_CHECK_SECONDS, FAST_TRIGGER_PCT, GUARDIAN_POLL_SECONDS, PYTHON, ROOT, SESSION_INTERVAL_MIN, STATE_DIR
@@ -129,6 +130,10 @@ def main() -> None:
     parser.add_argument("--night", action=argparse.BooleanOptionalAction, default=True, help="覆盖夜盘 21:00-23:00（默认开启，--no-night 关闭）")
     args = parser.parse_args()
 
+    if llm_pause.paused():
+        print(f"LLM 轮询已暂停（state/llm_paused.json）：{llm_pause.reason()}；规则守护由 run_guardian 独立负责")
+        return
+
     STATE_DIR.mkdir(parents=True, exist_ok=True)
     # 同一时间只允许一个守护进程，避免计划任务与手动启动重复下单
     lock = FileLock(str(STATE_DIR / "session.lock"), timeout=0)
@@ -152,6 +157,9 @@ def main() -> None:
     cur_interval = args.interval_min
     was_in_session = False
     while True:
+        if llm_pause.paused():
+            log.info("LLM 轮询已暂停，退出（恢复请删除 state/llm_paused.json）")
+            return
         now = datetime.now()
         if not is_trading_day(now.date()):
             log.info("今天不是交易日，30 分钟后再检查")

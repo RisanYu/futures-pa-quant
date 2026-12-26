@@ -15,6 +15,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
 
+from workflow import llm_pause
 from workflow.calendar import is_trading_day
 
 PYTHON = r"E:\quant\.venv\Scripts\python.exe"
@@ -105,7 +106,7 @@ def main() -> None:
         start_logged(["-u", "-X", "utf8", "run_data_sync.py"], STATE / "data_sync.log")
         started.append("数据同步")
     if in_trading_hours(now):
-        if not running("run_session.py"):
+        if not running("run_session.py") and not llm_pause.paused():
             start(["-X", "utf8", "run_session.py", "--night"])
             started.append("交易时段守护")
         if not running("run_guardian.py"):
@@ -128,7 +129,7 @@ def main() -> None:
             started.append("周度资金曲线报告")
 
     # 收盘后先做夜间 AI 练习（限量场景），练习结束会自动接续挖掘；周末也练（离线场景不依赖行情）
-    if (is_trading_day(now.date()) and now.time() >= clock(15, 35)) or not is_trading_day(now.date()):
+    if ((is_trading_day(now.date()) and now.time() >= clock(15, 35)) or not is_trading_day(now.date())) and not llm_pause.paused():
         marker = STATE / f"practice_{now:%Y%m%d}.done"
         if not marker.exists() and not running("nightly_practice.py"):
             start_logged(["-u", "-X", "utf8", "nightly_practice.py"], STATE / "nightly_practice.log")

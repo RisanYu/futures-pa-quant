@@ -21,7 +21,7 @@ from study_capacity import replay
 from study_intraday import series
 from workflow import store
 from workflow.broker import Instrument, PaperBroker
-from workflow.risk import BY_CODE, gap_unsafe, position_limits
+from workflow.risk import BY_CODE, gap_unsafe, gap_overnight_allowed, position_limits
 from workflow.settings import STATE_DIR
 
 HORIZON = 40
@@ -80,7 +80,7 @@ def main() -> None:
                 "vol_ok": 0.002 <= a / ref <= 0.012,
                 "risk": abs(ref - stop) * inst.multiplier, "cost": cost,
                 "mult": inst.multiplier, "tick": inst.price_tick,
-                "gap": gap_unsafe(code, ref, 5000.0), "afford": code in afford,
+                "gap": gap_unsafe(code, ref, 5000.0) and not gap_overnight_allowed(code, ref, 5000.0, 1), "afford": code in afford,
             })
     n = len(samples)
     values = {}

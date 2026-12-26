@@ -23,6 +23,11 @@ from workflow.settings import GUARDIAN_POLL_SECONDS, STATE_DIR
 log = logging.getLogger("guardian")
 
 
+def trading_now(now: datetime) -> bool:
+    """风控守护在线时段：日盘 + 夜盘（21:00-23:00 同样要盯止损/移动止损/缺口保护）。"""
+    return is_trading_day(now.date()) and in_session(now.time(), True)
+
+
 def recover() -> None:
     """启动对账固定顺序：①查CTP当日委托/成交/持仓 ②与本地pending/账户对账 ③最后才解除在途锁。"""
     from workflow import market_data as md
@@ -69,8 +74,8 @@ def main() -> None:
     recover()
     while True:
         now = datetime.now()
-        if not is_trading_day(now.date()) or not in_session(now.time(), False):
-            time.sleep(min(seconds_to_next_session(now, False), 300))
+        if not trading_now(now):
+            time.sleep(min(seconds_to_next_session(now, True), 300))
             continue
         try:
             events = tick()
