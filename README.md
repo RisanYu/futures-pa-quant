@@ -1,5 +1,7 @@
 > **⚠️ 本项目仅用于技术研究！实盘亏损、API 密钥泄露、账户被盗等一切后果自行负责！不构成任何投资建议！**
 
+[![License: MITNC-1.1](https://img.shields.io/badge/License-MITNC--1.1-red.svg)](https://github.com/the-shop/mitnc/blob/v1.1/LICENSE)
+
 # 期货 PA 智能体工作流（Futures PA Quant）
 
 基于 **LangGraph** 的国内期货全自动量化工作流：**价格行为（PA）单图主决策** + 因子/日线结构仅做确认 + 统计 rollout 期望值评估 + 多层风控 + 多源行情故障切换 + 熔断保护 + 无状态风控守护 + QQ 推送黑匣子。默认跑**模拟盘**，实盘需完成期货公司开户与程序化交易报备后接入 CTP。
@@ -182,7 +184,9 @@ python tests/test_scenarios.py         # 换月跳空+封板 穿过 止损/风�
 
 ## 11. 许可证
 
-[MIT](LICENSE) + 交易附加免责条款。保留版权与许可声明即可自由使用/修改/分发；**无任何担保，作者不承担实盘亏损与密钥泄露责任**。
+自有代码采用 **[MITNC-1.1（MIT + No Capture）](LICENSE)**：保留 MIT 式的使用/修改/分发/商用权利，同时将 Anthropic 及其关联方、Claude / Claude Code / ClaudeBot 等产品与爬虫排除在授权之外，并明确保留文本与数据挖掘权利（含 EU 2019/790 Art. 4(3)）；再分发须保留许可全文与 SPDX 标识（`LicenseRef-MITNC-1.1`）。这是 **source-available** 许可，不是 OSI 认证的开源许可；**无任何担保，作者不承担实盘亏损与密钥泄露责任**。
+
+例外：`vendor/PA_Agent/` 为上游 PA_Agent 快照，沿用其原 **AGPL-3.0** 许可（见其 `LICENSE` 与 `SNAPSHOT_NOTES.md`），不剥离不重许可；本项目自有代码（`workflow/`、`run_*.py`、`dashboard/` 等）按 MITNC-1.1 授权。
 
 ## 常见问题
 
