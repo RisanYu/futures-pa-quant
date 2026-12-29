@@ -207,3 +207,4 @@ python tests/test_scenarios.py         # 换月跳空+封板 穿过 止损/风�
 6. PA 分析依赖的上游 PA_Agent 快照已内置在 `vendor/PA_Agent/`（AGPL-3.0，见其 LICENSE 与 SNAPSHOT_NOTES.md），无需再克隆上游；`AlphaMaster`（因子挖掘）与 `Detect_support_and_resistance_levels`（支撑阻力）两个外部仓库未随库分发，缺失时分别自动降级为「因子无信号」与「结构位为空」，不阻塞其余流程（会打印 WARN）。
 7. **夜盘**：合约支持 21:00–23:00 夜盘（m/rm/ma/ta/fg/sa/v/rb/sr 有夜盘；c/cs/ur 无夜盘，不参与夜盘）。常驻请用 `python run_session.py --night`（日盘+夜盘轮询）配 `python run_guardian.py`（独立风控守护，日盘+夜盘均在岗，每 3 秒检查止损/移动止损/缺口保护）；数据同步常驻 `python run_data_sync.py` 也含夜盘。
 8. 可选暂停 LLM：在 `state/llm_paused.json` 写入任意说明内容即暂停全部 LLM 轮询/夜间练习（只留规则守护），删掉该文件恢复。
+9. 关于 `data/` 与 `records/`：`data/` 不入库，首次 `python run_data_sync.py --backfill` 会自动生成 `data/parquet/*.parquet`（目录可用 `QUANT_STORAGE` 改，默认 F:/量化交易 不存在时回退仓库根）；PA 的落盘记录在 `state/pa_records/`，运行时自动创建。仓库内置的 `vendor/PA_Agent/pa_agent/records/` 是 PA Agent 的记录代码模块（不是数据），无需手工准备。

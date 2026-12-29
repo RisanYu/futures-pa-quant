@@ -48,6 +48,7 @@ SUITES = [
     ("token_accounting", [PYTHON, "-u", "-X", "utf8", "tests/test_token_accounting.py"]),
     ("llm_pause", [PYTHON, "-u", "-X", "utf8", "tests/test_llm_pause.py"]),
     ("night_session", [PYTHON, "-u", "-X", "utf8", "tests/test_night_session.py"]),
+    ("clone_bootstrap", [PYTHON, "-u", "-X", "utf8", "tests/test_clone_bootstrap.py"]),
     ("alpha_diagnostic", [PYTHON, "-u", "-X", "utf8", "alpha_diagnostic.py", "--days", "30"]),
     ("audit", [PYTHON, "-u", "-X", "utf8", "decision_audit.py"]),
     ("loss_review", [PYTHON, "-u", "-X", "utf8", "loss_review.py"]),

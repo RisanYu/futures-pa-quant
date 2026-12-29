@@ -2,7 +2,7 @@
 
 - 来源：本机快照 F:/量化交易/repos/PA_Agent（版本 v1.0.0，pyproject name=pa-agent）
 - 快照日期：2026-12-22；上游 GitHub 已不可克隆，此为存档副本
-- 脱敏：config/ 仅保留 *.example.json（占位符）；无真实 API key/token；剔除 qunyou 图片、logs、records、缓存
+- 脱敏：config/ 仅保留 *.example.json（占位符）；无真实 API key/token；剔除 qunyou 图片、logs、records 运行时数据与缓存（保留 pa_agent/records/ 下的 Python 记录模块，另建空目录 records/pending 与 logs/ 占位）
 - 许可：AGPL-3.0（见同目录 LICENSE），版权归 PA Agent Team
 - 用途：本仓库仅存档；futures-pa-quant 的 workflow/pa_bridge.py 以本地路径加载它
 

@@ -64,6 +64,10 @@ def db():
     conn.execute("PRAGMA busy_timeout=30000")
     conn.execute("PRAGMA synchronous=NORMAL")
     cols = [r["name"] for r in conn.execute("PRAGMA table_info(candles)")]
+    if not cols:
+        # 全新空库：先建表，避免下面的 ALTER TABLE 打在空库上报 no such table
+        conn.executescript(_SCHEMA)
+        cols = [r["name"] for r in conn.execute("PRAGMA table_info(candles)")]
     if "src" not in cols:
         conn.execute("ALTER TABLE candles ADD COLUMN src TEXT DEFAULT 'sina'")
     pcols = [r["name"] for r in conn.execute("PRAGMA table_info(practice)")]

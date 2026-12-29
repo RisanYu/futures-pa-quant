@@ -72,6 +72,7 @@ FACTOR_MIN_STRENGTH = 0.3
 
 class WorkflowState(TypedDict, total=False):
     date: str
+    open_fast: bool
     prices: dict[str, float]
     close_prices: dict[str, float]
     price_source: str
